@@ -86,7 +86,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const rawType = (item.type || '').trim().toUpperCase();
     if (rawType === 'MCQ') return 'MCQ';
     if (rawType === 'FIB') return 'FIB';
-    if (rawType === 'HTML' || rawType.includes('HTML') || rawType.includes('CODESTUDIO') || rawType === 'CODE') return 'HTML';
+    if (['CODE', 'CODE TYPE', 'CSS', 'JAVASCRIPT', 'JS', 'JAVA'].includes(rawType)) return 'CODE';
+    if (rawType === 'HTML' || rawType.includes('HTML') || rawType.includes('CODESTUDIO')) return 'HTML';
     if (rawType === 'EXCEL' || rawType.includes('EXCEL') || rawType.includes('SPREADSHEET') || rawType === 'TABLE') return 'EXCEL';
     const text = String(item.question_text || '').toLowerCase();
     if (/\b(write|create|build|code|design)\s+(an?\s+)?html\b/.test(text) || /\bhtml\s+code\b/.test(text)) {
@@ -207,7 +208,8 @@ document.addEventListener('DOMContentLoaded', () => {
   } else {
     const totalCnt = reviewItems.length;
     const correctCnt = reviewItems.filter(i => i.is_correct).length;
-    const incorrectCnt = totalCnt - correctCnt;
+    const isPendingCode = item => resolveQuestionType(item) === 'CODE' && !item.is_correct && Boolean(item.student_answer?.trim());
+    const incorrectCnt = reviewItems.filter(item => !item.is_correct && !isPendingCode(item)).length;
 
     document.getElementById('stat-total-cnt').textContent = totalCnt;
     document.getElementById('stat-correct-cnt').textContent = correctCnt;
@@ -218,7 +220,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderReviewList() {
       const filtered = reviewItems.filter(item => {
         if (currentFilter === 'correct') return item.is_correct;
-        if (currentFilter === 'incorrect') return !item.is_correct;
+        if (currentFilter === 'incorrect') return !item.is_correct && !isPendingCode(item);
         return true;
       });
 
@@ -233,8 +235,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       let html = '';
       filtered.forEach((item) => {
+        const qType = resolveQuestionType(item);
         const isCorrect = Boolean(item.is_correct);
-        const hasStudentAnswer = Boolean(item.student_answer);
+        const hasStudentAnswer = Boolean(item.student_answer?.trim());
         
         let statusBadge = '';
         let cardBorder = '';
@@ -246,6 +249,9 @@ document.addEventListener('DOMContentLoaded', () => {
             </span>
           `;
           cardBorder = 'border-slate-200 bg-white hover:border-emerald-300';
+        } else if (isPendingCode(item)) {
+          statusBadge = '<span class="px-3 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">Pending review</span>';
+          cardBorder = 'border-slate-200 bg-white';
         } else if (hasStudentAnswer) {
           statusBadge = `
             <span class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200">
@@ -265,7 +271,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const syllabusTag = item.syllabus_tag ? `<span class="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded font-mono">${escapeHtml(item.syllabus_tag)}</span>` : '';
 
         let contentHtml = '';
-        const qType = resolveQuestionType(item);
 
         if (qType === 'MCQ') {
           contentHtml += `<div class="grid grid-cols-1 gap-2.5 mt-4">`;
@@ -315,14 +320,14 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
           });
           contentHtml += `</div>`;
-        } else if (qType === 'HTML') {
+        } else if (qType === 'HTML' || qType === 'CODE') {
           contentHtml += `
             <div class="mt-4 space-y-2">
               <div class="text-xs font-bold text-blue-700 flex items-center gap-1">
-                <i data-lucide="code" class="w-3.5 h-3.5"></i> Your Submitted HTML/CSS/JS Code:
+                <i data-lucide="code" class="w-3.5 h-3.5"></i> Your submitted code
               </div>
               <div class="p-3.5 rounded-xl border border-slate-300 bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto max-h-60">
-                <pre><code>${escapeHtml(extractStudentFriendlyCode(item.student_answer || '') || '(No code submitted)')}</code></pre>
+                <pre><code>${escapeHtml((qType === 'CODE' ? item.student_answer : extractStudentFriendlyCode(item.student_answer || '')) || '(No code submitted)')}</code></pre>
               </div>
             </div>
           `;

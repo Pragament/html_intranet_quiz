@@ -163,12 +163,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const TRUSTED_EDITOR_ORIGINS = [
     'https://levelup.technikh.com',
-    'https://codestudio.pragament.com',
     'https://umesh1424.github.io',
     'https://pragament.github.io',
     window.location.origin
   ];
   const MESSAGE_PROTOCOL_VERSION = 'LEVELUP_EDITOR_v1';
+  const CODESTUDIO_ORIGIN = 'https://htmlstudio.technikh.com';
+  let codeCopySequence = 0;
+  let pendingCodeCopy;
 
   let quiz = null;
   let questions = [];
@@ -250,8 +252,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     editorSavedTimestamps[qId] = now;
-    // Always store clean student-friendly simple code
-    answers[qId] = extractStudentFriendlyCode(content);
+    if (mode === 'code') {
+      answers[qId] = content;
+    } else {
+      answers[qId] = extractStudentFriendlyCode(content);
+    }
     if (mode && (mode === 'upload' || mode === 'editor')) {
       excelModes[qId] = mode;
     }
@@ -303,7 +308,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const rawType = (q.type || '').trim().toUpperCase();
     if (rawType === 'MCQ') return 'MCQ';
     if (rawType === 'FIB' || rawType === 'FILL IN THE BLANKS') return 'FIB';
-    if (rawType === 'HTML' || rawType.includes('HTML') || rawType.includes('CODESTUDIO') || rawType === 'CODE') return 'HTML';
+    if (['CODE', 'CODE TYPE', 'CSS', 'JAVASCRIPT', 'JS', 'JAVA'].includes(rawType)) return 'CODE';
+    if (rawType === 'HTML' || rawType.includes('HTML') || rawType.includes('CODESTUDIO')) return 'HTML';
     if (rawType === 'EXCEL' || rawType.includes('EXCEL') || rawType.includes('SPREADSHEET') || rawType === 'TABLE') return 'EXCEL';
 
     // Smart auto-detection fallback:
@@ -319,6 +325,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     return 'Short Answer';
   }
 
+  function resolveCodeLanguage(question) {
+    const type = String(question.type || '').trim().toLowerCase();
+    if (type === 'css') return 'css';
+    if (type === 'java') return 'java';
+    if (type === 'javascript' || type === 'js') return 'javascript';
+
+    const prompt = String(question.question_text || '').toLowerCase();
+    const tag = String(question.syllabus_tag || '').trim().toLowerCase();
+    if (/\bjava\b/.test(prompt) || /^java\b/.test(tag)) return 'java';
+    const requested = prompt.match(/\b(?:write|create|implement|use)\s+(?:an?\s+|some\s+)?(css|javascript|js)\b/);
+    if (requested) return requested[1] === 'css' ? 'css' : 'javascript';
+
+    const asksForHtml = /\bhtml\b/.test(prompt);
+    const asksForCss = /\bcss\b|\.css\b/.test(prompt);
+    const asksForJs = /\bjavascript\b|\bjs\b|\.js\b/.test(prompt);
+
+    if (asksForHtml || (asksForCss && asksForJs)) return 'html';
+    if (asksForCss || (!asksForJs && /^css\b/.test(tag))) return 'css';
+    if (asksForJs || /^(javascript|js)\b/.test(tag)) return 'javascript';
+    return 'html';
+  }
+
   function sendPostMessageToIframe(targetWindow, type, payload, questionId) {
     if (!targetWindow) return;
     const currentQ = questions[currentIdx];
@@ -327,11 +355,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const qId = questionId || (q ? q.id : null);
     const iframe = (qId && (
-      document.getElementById(`html-editor-iframe-${qId}`) ||
       document.getElementById(`table-editor-iframe-${qId}`) ||
       document.getElementById(`inline-table-editor-iframe-${qId}`)
     )) || (q && (
-      document.getElementById(`html-editor-iframe-${q.id}`) ||
       document.getElementById(`table-editor-iframe-${q.id}`) ||
       document.getElementById(`inline-table-editor-iframe-${q.id}`)
     ));
@@ -344,8 +370,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (!targetOrigin && q) {
       const qType = resolveQuestionType(q);
-      if (qType === 'HTML') targetOrigin = window.location.origin;
-      else if (qType === 'EXCEL') targetOrigin = window.location.origin || 'https://umesh1424.github.io';
+      if (qType === 'EXCEL') targetOrigin = window.location.origin || 'https://umesh1424.github.io';
     }
 
     if (!targetOrigin) {
@@ -445,7 +470,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return rawCode;
   }
 
-  function applyCodeStudioAnswer(targetQId, rawCode) {
+  function applyEditorAnswer(targetQId, rawCode) {
     if (!targetQId) return;
 
     // Student friendly: extract pure clean code (unwraps any JSON dump)
@@ -453,17 +478,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Save answer to quiz state and localStorage
     saveAnswerWithTimestamp(targetQId, code);
-
-    // Update Quiz Type Bar textarea if present
-    const codeBar = document.getElementById(`student-code-bar-${targetQId}`);
-    if (codeBar) {
-      codeBar.value = code;
-      // Highlighting feedback
-      codeBar.classList.add('ring-2', 'ring-emerald-400');
-      setTimeout(() => {
-        codeBar.classList.remove('ring-2', 'ring-emerald-400');
-      }, 1500);
-    }
 
     // Update Short Answer text input if present
     const textInput = document.getElementById('student-text-answer');
@@ -487,45 +501,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       fallbackTextarea.value = code;
     }
 
-    // Update sync status badge
-    const statusBadge = document.getElementById(`codestudio-sync-status-${targetQId}`);
-    if (statusBadge) {
-      const timeStr = new Date().toLocaleTimeString();
-      statusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
-      statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> <span>Code received from CodeStudio (${timeStr})</span>`;
-    }
-
     const saveStatus = document.getElementById(`editor-save-status-${targetQId}`);
     if (saveStatus) {
       const timeStr = new Date().toLocaleTimeString();
       saveStatus.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> <span>Autosaved (${timeStr})</span>`;
       if (window.lucide) window.lucide.createIcons();
     }
-
-    if (typeof window.showToast === 'function') {
-      window.showToast('✅ Code received from CodeStudio and saved to quiz type bar!', 'success');
-    }
   }
 
-  // Cross-tab / cross-window storage event listener (instant sync between CodeStudio tab and Quiz tab)
   window.addEventListener('storage', (event) => {
-    if (event.key === 'levelup_codestudio_submission' && event.newValue) {
-      try {
-        const sub = JSON.parse(event.newValue);
-        if (sub && sub.questionId && sub.code !== undefined) {
-          applyCodeStudioAnswer(sub.questionId, sub.code);
-        }
-      } catch (e) {
-        console.warn('Error processing storage submission:', e);
-      }
-    } else if ((event.key === 'levelup_excel_autosave' || event.key === 'levelup_excel_submission') && event.newValue) {
+    if ((event.key === 'levelup_excel_autosave' || event.key === 'levelup_excel_submission') && event.newValue) {
       try {
         const sub = JSON.parse(event.newValue);
         if (sub && sub.data !== undefined) {
           const currentQ = questions[currentIdx];
           const targetQId = sub.questionId || (currentQ ? currentQ.id : null);
           if (targetQId) {
-            applyCodeStudioAnswer(targetQId, sub.data);
+            applyEditorAnswer(targetQId, sub.data);
             if (event.key === 'levelup_excel_submission') {
               if (typeof activeExcelPopup !== 'undefined' && activeExcelPopup && !activeExcelPopup.closed) {
                 try { activeExcelPopup.close(); } catch (e) {}
@@ -542,72 +534,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  window.launchCodeStudio = (qId) => {
-    const targetId = qId || (questions[currentIdx] ? questions[currentIdx].id : null);
-    if (!targetId) return;
-
-    // Grab current code from quiz type bar or answers
-    const codeBar = document.getElementById(`student-code-bar-${targetId}`);
-    const currentCode = extractStudentFriendlyCode((codeBar ? codeBar.value : '') || answers[targetId] || '');
-
-    // Cache current question and code in localStorage
-    try {
-      localStorage.setItem('levelup_current_editing_qid', String(targetId));
-      localStorage.setItem(`levelup_current_editing_code_${targetId}`, currentCode);
-    } catch (e) {}
-
-    // Open CodeStudio
-    const url = `codestudio/index.html?qid=${encodeURIComponent(targetId)}`;
-    const popupFeatures = 'width=1280,height=820,left=80,top=60,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes';
-    const popup = window.open(url, `codestudio_${targetId}`, popupFeatures);
-
-    if (popup) {
-      popup.focus();
-    } else {
-      window.open(url, '_blank');
-    }
-
-    const statusBadge = document.getElementById(`codestudio-sync-status-${targetId}`);
-    if (statusBadge) {
-      statusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200';
-      statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span> <span>CodeStudio open — write code & click "Submit Code to Quiz"</span>`;
-    }
-  };
-
-  window.copyStudentCode = (qId) => {
-    const codeBar = document.getElementById(`student-code-bar-${qId}`);
-    if (codeBar && codeBar.value) {
-      if (typeof window.copyToClipboard === 'function') {
-        window.copyToClipboard(codeBar.value);
-      } else {
-        navigator.clipboard.writeText(codeBar.value);
+  function requestEditorCode(frame, answer, status) {
+    if (!frame.contentWindow) return;
+    clearTimeout(pendingCodeCopy?.timeout);
+    const requestId = ++codeCopySequence;
+    status.textContent = 'Getting code from the editor?';
+    const timeout = setTimeout(() => {
+      pendingCodeCopy = undefined;
+      if (frame.isConnected) {
+        status.textContent = 'The editor did not respond. Try again or paste your code below.';
       }
-      if (typeof window.showToast === 'function') {
-        window.showToast('📋 Code copied to clipboard!', 'info');
-      }
-    }
-  };
-
-  window.clearStudentCode = (qId) => {
-    const codeBar = document.getElementById(`student-code-bar-${qId}`);
-    if (codeBar) {
-      if (codeBar.value && !confirm('Are you sure you want to clear your code answer?')) return;
-      codeBar.value = '';
-      saveAnswerWithTimestamp(qId, '');
-      const statusBadge = document.getElementById(`codestudio-sync-status-${qId}`);
-      if (statusBadge) {
-        statusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200';
-        statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span> <span>Ready for code</span>`;
-      }
-      if (typeof window.showToast === 'function') {
-        window.showToast('🗑️ Code cleared.', 'info');
-      }
-    }
-  };
+    }, 3000);
+    pendingCodeCopy = { requestId, frame, answer, status, timeout };
+    frame.contentWindow.postMessage({ type: 'LEVELUP_CODE_REQUEST', requestId }, CODESTUDIO_ORIGIN);
+  }
 
   window.addEventListener('message', (event) => {
+    if (event.origin === CODESTUDIO_ORIGIN) {
+      const pending = pendingCodeCopy;
+      const data = event.data;
+      if (pending?.frame.isConnected && event.source === pending.frame.contentWindow &&
+          data?.type === 'LEVELUP_CODE_RESPONSE' && data.requestId === pending.requestId &&
+          typeof data.code === 'string') {
+        clearTimeout(pending.timeout);
+        pendingCodeCopy = undefined;
+        pending.answer.value = data.code;
+        pending.answer.dispatchEvent(new Event('input'));
+        pending.status.textContent = 'Code copied to your answer.';
+      }
+      return;
+    }
+
     const eventOrigin = event.origin || '';
-    if (!isTrustedEditorOrigin(eventOrigin)) return;
+    if (eventOrigin === 'null' || !isTrustedEditorOrigin(eventOrigin)) return;
 
     const data = event.data;
     if (!data || typeof data !== 'object' || data.protocol !== MESSAGE_PROTOCOL_VERSION) {
@@ -638,16 +597,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         content = payload.data;
       }
 
-      if (content === undefined || content === '') {
-        const iframe = document.getElementById(`html-editor-iframe-${targetQId}`);
-        if (iframe && iframe.contentWindow && typeof iframe.contentWindow.getCodeContent === 'function') {
-          try {
-            content = iframe.contentWindow.getCodeContent() || '';
-          } catch (e) {}
-        }
-      }
-
-      applyCodeStudioAnswer(targetQId, content || '');
+      applyEditorAnswer(targetQId, content || '');
       if (typeof activeExcelPopup !== 'undefined' && activeExcelPopup && !activeExcelPopup.closed) {
         try { activeExcelPopup.close(); } catch (e) {}
       }
@@ -667,7 +617,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (content !== undefined) {
-        applyCodeStudioAnswer(targetQId, content);
+        applyEditorAnswer(targetQId, content);
       }
     }
   });
@@ -1071,7 +1021,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Dynamically expand quiz card container for HTML and EXCEL practical workspaces
     if (quizCardContainer) {
-      if (qType === 'HTML' || qType === 'EXCEL') {
+      if (qType === 'CODE' || qType === 'HTML' || qType === 'EXCEL') {
         quizCardContainer.classList.remove('max-w-2xl');
         quizCardContainer.classList.add('max-w-6xl');
       } else {
@@ -1176,93 +1126,30 @@ document.addEventListener('DOMContentLoaded', async () => {
           />
         `;
       }
-    } else if (qType === 'HTML') {
+    } else if (qType === 'CODE' || qType === 'HTML') {
       questionTextDisplay.innerHTML = formatQuestionText(q.question_text);
-      const rawSavedCode = selectedAns || '';
-      const savedCode = extractStudentFriendlyCode(rawSavedCode);
-
+      const language = resolveCodeLanguage(q);
+      const hasWebEditor = language !== 'java';
       optionsHtml = `
-        <div class="space-y-4">
-          <!-- Top Action Bar: Open CodeStudio Button & Sync Status -->
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 bg-gradient-to-r from-blue-50/90 via-indigo-50/60 to-slate-50 border border-blue-200/90 rounded-2xl shadow-sm">
-            <div class="flex items-center gap-3">
-              <span class="p-2.5 bg-blue-600 text-white rounded-xl shadow-sm">
-                <i data-lucide="code-2" class="w-5 h-5"></i>
-              </span>
-              <div>
-                <h4 class="text-sm font-bold text-slate-900">HTML Code Playground</h4>
-                <p class="text-xs text-slate-500">Open CodeStudio to write, test, and preview your HTML/CSS/JS solution</p>
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <span id="codestudio-sync-status-${q.id}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${savedCode ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600 border border-slate-200'}">
-                <span class="w-2 h-2 rounded-full ${savedCode ? 'bg-emerald-500' : 'bg-slate-400'}"></span>
-                <span>${savedCode ? 'Code present in quiz bar' : 'Ready for code'}</span>
-              </span>
-              <button
-                type="button"
-                id="open-codestudio-btn-${q.id}"
-                onclick="window.launchCodeStudio('${q.id}')"
-                class="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs sm:text-sm rounded-xl shadow-md shadow-blue-500/25 transition-all cursor-pointer select-none"
-                title="Launch CodeStudio interactive editor"
-              >
-                <i data-lucide="external-link" class="w-4 h-4"></i>
-                <span>🚀 Open CodeStudio</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Quiz Type Bar (Your HTML Code) -->
-          <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <label for="student-code-bar-${q.id}" class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <i data-lucide="terminal" class="w-4 h-4 text-blue-600"></i>
-                <span>Quiz Type Bar (Your HTML Code):</span>
-              </label>
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  onclick="window.copyStudentCode('${q.id}')"
-                  class="text-[11px] text-slate-600 hover:text-blue-600 flex items-center gap-1 font-semibold px-2 py-0.5 rounded hover:bg-blue-50 transition cursor-pointer"
-                  title="Copy code to clipboard"
-                >
-                  <i data-lucide="copy" class="w-3 h-3"></i> Copy
-                </button>
-                <button
-                  type="button"
-                  onclick="window.clearStudentCode('${q.id}')"
-                  class="text-[11px] text-slate-600 hover:text-rose-600 flex items-center gap-1 font-semibold px-2 py-0.5 rounded hover:bg-rose-50 transition cursor-pointer"
-                  title="Clear code"
-                >
-                  <i data-lucide="trash-2" class="w-3 h-3"></i> Clear
-                </button>
-                <span class="text-[11px] text-slate-400 flex items-center gap-1 ml-1">
-                  <i data-lucide="check" class="w-3 h-3 text-emerald-600"></i> Auto-saves to quiz answer
-                </span>
-              </div>
-            </div>
-
-            <div class="relative">
-              <textarea
-                id="student-code-bar-${q.id}"
-                rows="11"
-                spellcheck="false"
-                autocomplete="off"
-                autocorrect="off"
-                autocapitalize="off"
-                class="w-full p-4 font-mono text-xs sm:text-sm bg-slate-950 text-emerald-300 rounded-xl border border-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent shadow-inner resize-y placeholder:text-slate-600 leading-relaxed tracking-wide transition-all"
-                placeholder="<!-- Your code will appear here after clicking '🚀 Submit Code to Quiz' in CodeStudio. You can also write or edit code directly here! -->"
-              >${escapeHtml(savedCode)}</textarea>
-            </div>
-
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 gap-2">
-              <div class="flex items-center gap-2">
-                <i data-lucide="info" class="w-4 h-4 text-blue-600 shrink-0"></i>
-                <span><strong>Workflow:</strong> 1. Click <strong>Open CodeStudio</strong> &rarr; 2. Write your code & click <strong>Submit Code to Quiz</strong> &rarr; 3. Code appears in the bar above &rarr; 4. Click <strong>Submit Quiz</strong> below.</span>
-              </div>
-            </div>
-          </div>
+        ${hasWebEditor ? `<iframe
+          id="quiz-code-editor"
+          src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=language-modes-1&amp;language=${language}"
+          title="CodeStudio IDE"
+          class="block w-full rounded-xl border border-slate-300"
+          style="height: clamp(420px, 75vh, 760px);"
+        ></iframe>` : ''}
+        <div class="mt-4 flex flex-wrap items-center gap-3">
+          <label for="quiz-code-answer" class="text-sm font-semibold text-slate-800">${hasWebEditor ? 'Code to submit' : 'Java code to submit'}</label>
+          ${hasWebEditor ? `<button id="copy-editor-code" type="button" class="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+            Copy editor code to answer
+          </button>` : ''}
         </div>
+        <p id="quiz-code-help" class="mt-1 text-sm text-slate-600" role="status">
+          ${hasWebEditor ? 'Copy your finished code here before submitting. The answer box autosaves.' : 'Write your Java code below. Your answer autosaves.'}
+        </p>
+        <textarea id="quiz-code-answer" aria-describedby="quiz-code-help" rows="8" spellcheck="false"
+          class="mt-2 block w-full rounded-xl border border-slate-300 p-3 font-mono text-sm"
+        >\n${escapeHtml(qType === 'HTML' ? extractStudentFriendlyCode(selectedAns || '') : (selectedAns || ''))}</textarea>
       `;
     } else if (qType === 'EXCEL') {
       questionTextDisplay.innerHTML = formatQuestionText(q.question_text);
@@ -1546,6 +1433,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     optionsContainer.innerHTML = optionsHtml;
 
+    if (qType === 'CODE' || qType === 'HTML') {
+      const frame = document.getElementById('quiz-code-editor');
+      const answer = document.getElementById('quiz-code-answer');
+      const status = document.getElementById('quiz-code-help');
+      document.getElementById('copy-editor-code')?.addEventListener('click', () => requestEditorCode(frame, answer, status));
+      answer.addEventListener('input', () => saveAnswerWithTimestamp(q.id, answer.value, 'code'));
+    }
+
     // Add input event listener for text answer to save as user types
     if (qType === 'FIB' && getFibBlankCount(q.question_text) > 0) {
       const inlineInputs = questionTextDisplay.querySelectorAll('.inline-fib-input');
@@ -1684,33 +1579,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (defaultHeader) defaultHeader.classList.remove('hidden');
     if (quizCardContainer) quizCardContainer.classList.remove('hidden');
 
-    if (qType === 'HTML') {
-      const codeBar = document.getElementById(`student-code-bar-${q.id}`);
-      if (codeBar) {
-        codeBar.addEventListener('input', () => {
-          saveAnswerWithTimestamp(q.id, codeBar.value);
-          const statusBadge = document.getElementById(`codestudio-sync-status-${q.id}`);
-          if (statusBadge) {
-            statusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
-            statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> <span>Code edited in quiz bar</span>`;
-          }
-        });
-
-        // Tab key support for code indentation
-        codeBar.addEventListener('keydown', (e) => {
-          if (e.key === 'Tab') {
-            e.preventDefault();
-            const start = codeBar.selectionStart;
-            const end = codeBar.selectionEnd;
-            codeBar.value = codeBar.value.substring(0, start) + '  ' + codeBar.value.substring(end);
-            codeBar.selectionStart = codeBar.selectionEnd = start + 2;
-            codeBar.dispatchEvent(new Event('input'));
-          }
-        });
-      }
-    } else {
-
-      if (qType === 'EXCEL') {
+    if (qType === 'EXCEL') {
       setTimeout(() => {
         const dropzone = document.getElementById(`excel-dropzone-${q.id}`);
         const fileInput = document.getElementById(`excel-file-input-${q.id}`);
@@ -1838,7 +1707,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }, 300);
     }
-  }
 
     // Navigation Buttons configuration
     prevBtn.disabled = currentIdx === 0;
@@ -1878,20 +1746,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         saveAnswerWithTimestamp(q.id, parts.join(', '));
       }
-    } else if (qType === 'HTML') {
-      const codeBar = document.getElementById(`student-code-bar-${q.id}`);
-      if (codeBar) {
-        saveAnswerWithTimestamp(q.id, codeBar.value);
-      } else if (answers[q.id] !== undefined) {
-        saveAnswerWithTimestamp(q.id, answers[q.id]);
-      }
-      const iframe = document.getElementById(`html-editor-iframe-${q.id}`);
-      if (iframe && iframe.contentWindow && typeof iframe.contentWindow.getCodeContent === 'function') {
-        try {
-          const directCode = iframe.contentWindow.getCodeContent();
-          if (directCode) saveAnswerWithTimestamp(q.id, directCode);
-        } catch (e) {}
-      }
+    } else if (qType === 'CODE' || qType === 'HTML') {
+      const answer = document.getElementById('quiz-code-answer');
+      if (answer) saveAnswerWithTimestamp(q.id, answer.value, 'code');
     } else if (qType === 'EXCEL') {
       const mode = excelModes[q.id] || 'editor';
       if (mode === 'editor') {
@@ -1914,29 +1771,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   window.triggerFsSubmit = () => {
     if (submitting) return;
-    const q = questions[currentIdx];
-    if (q) {
-      const iframe = document.getElementById(`html-editor-iframe-${q.id}`);
-      if (iframe && iframe.contentWindow) {
-        try {
-          if (typeof iframe.contentWindow.getCodeContent === 'function') {
-            const code = iframe.contentWindow.getCodeContent();
-            if (code !== undefined) {
-              saveAnswerWithTimestamp(q.id, code);
-            }
-          } else if (iframe.contentWindow.htmlEditor) {
-            const code = iframe.contentWindow.htmlEditor.getValue();
-            if (code !== undefined) {
-              saveAnswerWithTimestamp(q.id, code);
-            }
-          }
-        } catch (e) {
-          console.warn('Direct code read failed:', e);
-        }
-        sendPostMessageToIframe(iframe.contentWindow, 'REQUEST_GET_CONTENT', {}, q.id);
-      }
-    }
-
     saveCurrentAnswer();
 
     const isLastQuestionOfLastRound = currentIdx === questions.length - 1 && currentRound === quiz.rounds;
@@ -1996,37 +1830,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
-  window.toggleFullscreenWorkspace = (qId) => {
-    const wrapper = document.getElementById(`html-editor-wrapper-${qId}`);
-    const banner = document.getElementById(`fullscreen-prompt-banner-${qId}`);
-    const footer = document.getElementById(`fullscreen-footer-${qId}`);
-    const fsText = document.getElementById(`fullscreen-text-${qId}`);
-    const fsIcon = document.getElementById(`fullscreen-icon-${qId}`);
-
-    if (!wrapper) return;
-    const isFs = wrapper.classList.contains('fullscreen-workspace-active');
-
-    if (!isFs) {
-      wrapper.classList.add('fullscreen-workspace-active');
-      if (banner) banner.classList.remove('hidden');
-      if (footer) footer.classList.remove('hidden');
-      if (fsText) fsText.textContent = 'Exit Fullscreen (Esc)';
-      if (fsIcon) fsIcon.setAttribute('data-lucide', 'minimize-2');
-      document.body.style.overflow = 'hidden';
-    } else {
-      wrapper.classList.remove('fullscreen-workspace-active');
-      if (banner) banner.classList.add('hidden');
-      if (footer) footer.classList.add('hidden');
-      if (fsText) fsText.textContent = 'Full Screen';
-      if (fsIcon) fsIcon.setAttribute('data-lucide', 'maximize-2');
-      document.body.style.overflow = '';
-    }
-
-    window.refreshLivePreview(qId);
-    if (window.lucide) window.lucide.createIcons();
-  };
-
-  
   window.launchTableEditor = (qId) => {
     const targetId = qId || (questions[currentIdx] ? questions[currentIdx].id : null);
     if (!targetId) return;
@@ -2128,76 +1931,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (window.lucide) window.lucide.createIcons();
   };
 
-  window.refreshLivePreview = (qId) => {
-    const editor = document.getElementById(`builtin-code-editor-${qId}`);
-    const preview = document.getElementById(`html-live-preview-${qId}`);
-    if (!editor || !preview) return;
-    preview.srcdoc = editor.value || '';
-  };
-
-  window.toggleHtmlEditorMode = (qId, mode) => {
-    const builtinView = document.getElementById(`html-builtin-view-${qId}`);
-    const codestudioView = document.getElementById(`html-codestudio-view-${qId}`);
-    const builtinBtn = document.getElementById(`html-mode-builtin-btn-${qId}`);
-    const codestudioBtn = document.getElementById(`html-mode-codestudio-btn-${qId}`);
-
-    if (mode === 'builtin') {
-      if (builtinView) builtinView.classList.remove('hidden');
-      if (codestudioView) codestudioView.classList.add('hidden');
-      if (builtinBtn) {
-        builtinBtn.className = 'px-3 py-1 rounded-lg font-semibold transition cursor-pointer bg-white text-blue-700 shadow-sm border border-slate-200';
-      }
-      if (codestudioBtn) {
-        codestudioBtn.className = 'px-3 py-1 rounded-lg font-medium transition cursor-pointer text-slate-600 hover:text-slate-900';
-      }
-      window.refreshLivePreview(qId);
-    } else {
-      if (codestudioView) codestudioView.classList.remove('hidden');
-      if (builtinView) builtinView.classList.add('hidden');
-      if (codestudioBtn) {
-        codestudioBtn.className = 'px-3 py-1 rounded-lg font-semibold transition cursor-pointer bg-white text-blue-700 shadow-sm border border-slate-200';
-      }
-      if (builtinBtn) {
-        builtinBtn.className = 'px-3 py-1 rounded-lg font-medium transition cursor-pointer text-slate-600 hover:text-slate-900';
-      }
-    }
-    if (window.lucide) window.lucide.createIcons();
-  };
-
-  window.insertStarterTemplate = (qId) => {
-    const q = questions.find((item) => String(item.id) === String(qId)) || questions[currentIdx];
-    const editor = document.getElementById(`builtin-code-editor-${qId}`);
-    if (!editor) return;
-
-    const qText = String(q?.question_text || '').toLowerCase();
-    let starter = '';
-
-    if (qText.includes('paragraph') && qText.includes('red') && (qText.includes('20px') || qText.includes('size'))) {
-      starter = `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8">\n  <title>Red Paragraph</title>\n  <style>\n    .red-paragraph {\n      color: red;\n      font-size: 20px;\n    }\n  </style>\n</head>\n<body>\n  <p class="red-paragraph">This is a paragraph with red text and a 20px font size.</p>\n</body>\n</html>`;
-    } else if (qText.includes('profile') || qText.includes('card')) {
-      starter = `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8">\n  <title>Profile Card</title>\n  <style>\n    .card {\n      max-width: 320px;\n      padding: 1.5rem;\n      border-radius: 12px;\n      background: #ffffff;\n      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);\n      font-family: sans-serif;\n      text-align: center;\n    }\n    .btn {\n      margin-top: 1rem;\n      padding: 8px 16px;\n      background: #2563eb;\n      color: white;\n      border: none;\n      border-radius: 6px;\n      cursor: pointer;\n    }\n  </style>\n</head>\n<body>\n  <div class="card">\n    <h3>Alex Developer</h3>\n    <p>Web Developer & Designer</p>\n    <button class="btn" onclick="this.textContent = 'Connected!'">Connect</button>\n  </div>\n</body>\n</html>`;
-    } else {
-      starter = `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8">\n  <title>Solution</title>\n  <style>\n    body { font-family: sans-serif; padding: 1rem; }\n  </style>\n</head>\n<body>\n  <!-- Write your HTML code here -->\n\n</body>\n</html>`;
-    }
-
-    if (editor.value.trim() && !confirm('Insert starter template? Current code will be replaced.')) {
-      return;
-    }
-
-    editor.value = starter;
-    editor.dispatchEvent(new Event('input'));
-    window.showToast('Starter template loaded!', 'info');
-  };
-
-  window.clearHtmlEditor = (qId) => {
-    const editor = document.getElementById(`builtin-code-editor-${qId}`);
-    if (!editor) return;
-    if (!editor.value.trim() || confirm('Are you sure you want to clear your code?')) {
-      editor.value = '';
-      editor.dispatchEvent(new Event('input'));
-    }
-  };
-
   // Keyboard shortcut: Escape exits fullscreen workspace
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -2206,9 +1939,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const q = questions[currentIdx];
         if (q) {
           const qType = resolveQuestionType(q);
-          if (qType === 'HTML' && typeof window.toggleFullscreenWorkspace === 'function') {
-            window.toggleFullscreenWorkspace(q.id);
-          } else if (qType === 'EXCEL' && typeof window.toggleExcelFullscreen === 'function') {
+          if (qType === 'EXCEL' && typeof window.toggleExcelFullscreen === 'function') {
             window.toggleExcelFullscreen(q.id);
           } else if (typeof window.toggleInlineExcelFullscreen === "function") {
             window.toggleInlineExcelFullscreen(q.id);
@@ -2366,7 +2097,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       question_text: q.question_text,
       student_answer: answers[q.id] || '',
       attachments: questionAttachments[q.id] || [],
-      question_type: q.type || 'MCQ',
+      question_type: resolveQuestionType(q) === 'CODE' ? 'CODE' : (q.type || 'MCQ'),
       question_order: index + 1,
     }));
   }

@@ -67,7 +67,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let filterTime = '';
   let filterQuizCode = '';
   let tableSort = { key: 'score', direction: 'desc' };
-  let quizFibShortCountMap = {}; // quizId -> number of FIB/Short Answer questions
+  let quizWrittenCountMap = {}; // Quiz ID to count of questions eligible for written grading
 
   const reportsContainer = document.getElementById('reports-container');
   const studentHistoryModal = document.getElementById('studentHistoryModal');
@@ -150,24 +150,24 @@ document.addEventListener('DOMContentLoaded', async () => {
           loadedQuizQuestions = quizQuestions || [];
           console.log('📥 [Reports] All quizQuestions:', loadedQuizQuestions);
           // Initialize map with 0 for all quizzes
-          quizFibShortCountMap = {};
-          quizIds.forEach(id => quizFibShortCountMap[id] = 0);
+          quizWrittenCountMap = {};
+          quizIds.forEach(id => quizWrittenCountMap[id] = 0);
 
-          // Count FIB/Short Answer
+          // Count questions eligible for written grading
           if (loadedQuizQuestions) {
             loadedQuizQuestions.forEach(qq => {
               console.log('👉 [Reports] Processing quiz question:', qq);
               if (qq.question_bank) {
-                const qType = qq.question_bank.type || 'MCQ';
+                const qType = normalizeQuestionType(qq.question_bank.type);
                 console.log('   [Reports] qType:', qType);
-                if (qType === 'FIB' || qType === 'Short Answer' || qType === 'SHORT_ANSWER' || qType === 'Fill in the Blanks') {
-                  quizFibShortCountMap[qq.quiz_id] = (quizFibShortCountMap[qq.quiz_id] || 0) + 1;
-                  console.log('   [Reports] Incremented count for quiz', qq.quiz_id, 'to', quizFibShortCountMap[qq.quiz_id]);
+                if (['FIB', 'SHORT_ANSWER', 'CODE'].includes(qType)) {
+                  quizWrittenCountMap[qq.quiz_id] = (quizWrittenCountMap[qq.quiz_id] || 0) + 1;
+                  console.log('   [Reports] Incremented count for quiz', qq.quiz_id, 'to', quizWrittenCountMap[qq.quiz_id]);
                 }
               }
             });
           }
-          console.log('✅ [Reports] Quiz FIB/Short Answer counts:', quizFibShortCountMap);
+          console.log('✅ [Reports] Quiz FIB/Short Answer counts:', quizWrittenCountMap);
         }
       }
 
@@ -416,7 +416,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       case 'completed_at':
         return new Date(result.completed_at || 0).getTime() || 0;
       case 'ai_grading':
-        return quizFibShortCountMap[result.quiz_id] || 0;
+        return quizWrittenCountMap[result.quiz_id] || 0;
       default:
         return '';
     }
@@ -580,8 +580,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           </td>
           <td class="px-6 py-4">
             ${(() => {
-              const fibShortCount = quizFibShortCountMap[result.quiz_id] || 0;
-              if (fibShortCount === 0) {
+              const writtenCount = quizWrittenCountMap[result.quiz_id] || 0;
+              if (writtenCount === 0) {
                 return `<span class="text-xs text-slate-400">Null</span>`;
               } else {
                 return `<button
@@ -879,6 +879,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const key = (type || 'MCQ').trim().toUpperCase();
     if (key === 'FILL IN THE BLANKS') return 'FIB';
     if (key === 'SHORT ANSWER') return 'SHORT_ANSWER';
+    if (['CODE TYPE', 'CSS', 'JAVASCRIPT', 'JS', 'JAVA'].includes(key)) return 'CODE';
     return key;
   }
 
@@ -977,7 +978,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       student_name: resultRow?.student_name || '',
       question_text: item.question_text || '',
       question_bank_id: item.question_bank_id || item.question_id || null,
-      student_answer: extractStudentFriendlyCode(item.student_answer ?? item.answer ?? ''),
+      student_answer: getResponseAnswer(item.question_type || item.type, item.student_answer ?? item.answer),
       attachments: item.attachments || [],
       question_type: item.question_type || item.type || 'MCQ',
       marks_assigned: item.marks_assigned ?? null,
@@ -1041,9 +1042,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     return fallbackResponses || [];
   }
+  function getResponseAnswer(type, answer) {
+    const source = String(answer ?? '');
+    return normalizeQuestionType(type) === 'CODE' ? source : extractStudentFriendlyCode(source);
+  }
+
   function evaluateQuestionGrade(questionType, studentResp, question) {
     const typeKey = normalizeQuestionType(questionType);
-    const rawStudent = studentResp ? extractStudentFriendlyCode(studentResp.student_answer || '').trim() : '';
+    const rawStudent = getResponseAnswer(typeKey, studentResp?.student_answer).trim();
     const cleanStudentAns = rawStudent.toLowerCase();
 
     let correctAnswer = '';
@@ -1060,6 +1066,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       studentCompare = studentLetter;
       correctCompare = correctLetter;
       isCorrect = Boolean(rawStudent && studentLetter && correctLetter && studentLetter.toUpperCase() === correctLetter.toUpperCase());
+    } else if (typeKey === 'CODE') {
+      correctAnswer = String(question.correct_option || '').trim();
+      correctCompare = correctAnswer;
+      isCorrect = Number(studentResp?.marks_assigned) > 0;
     } else if (typeKey === 'FIB') {
       countsTowardAutoScore = true;
       correctAnswer = String(question.correct_option || '').trim();
@@ -1170,18 +1180,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     return [
       'You are an AI grading assistant.',
       '',
-      'Grade ONLY Fill in the Blank (FIB) and Short Answer (SHORT_ANSWER) questions.',
+      'Grade only Fill in the Blank (FIB), Short Answer (SHORT_ANSWER), and Code (CODE) questions.',
       'Do NOT change MCQ answers. Keep their existing result when calculating the total score.',
       '',
       'The input CSV has columns: submission_id, student_name, question_index, question_type, question_text, student_answer, correct_key',
       '',
-      'For each FIB or SHORT_ANSWER row:',
+      'For each FIB, SHORT_ANSWER, or CODE row:',
       'The CSV correct_key is the authoritative correct answer. Never replace or override it using outside knowledge, browser tolerance, or assumptions.',
       'Treat answers that differ only in capitalization or surrounding whitespace as exact matches.',
       '',
       'STRICT HTML & CODE GRADING GUIDELINES:',
       '1. Exact match with all required tags and content = 100% (1.0 / 1.0).',
-      '2. HTML Structural Validation Rule: For HTML and programming SHORT_ANSWER questions, compare the student answer structure directly against correct_key. Do NOT award 1/1 if any structural tag present in correct_key (such as <!DOCTYPE html>, <html>, <head>, <title>, <body>, <h1>, <p>) is missing from the student answer.',
+      '2. HTML Structural Validation Rule: For CODE and programming SHORT_ANSWER questions, compare the student answer structure directly against correct_key. Do NOT award 1/1 if any structural tag present in correct_key (such as <!DOCTYPE html>, <html>, <head>, <title>, <body>, <h1>, <p>) is missing from the student answer.',
       '3. Missing Tag Deductions:',
       '   - One required structural tag missing (e.g. missing <head> or missing <title>): Award at most 0.8/1. Reason MUST state the missing tag (e.g., "Q3: 0.8/1 - Correct content, but missing <head> tag").',
       '   - Multiple required structural tags missing (e.g. missing <head> AND <title>): Award at most 0.7/1 (e.g., "Q4: 0.7/1 - Correct heading and paragraph, but missing <head> and <title> structure").',
@@ -1205,8 +1215,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       'The completed CSV MUST have exactly these columns in this order:',
       'submission_id,score,ai_reasoning',
       '',
-      'Return exactly one row per submission_id. Calculate score as the total for all questions for that student: award 1 for each correct MCQ (where student_answer matches correct_key, 0 for mismatch), grade each FIB/SHORT_ANSWER question from 0.0 to 1.0, then round the final total to the nearest whole number. score must be a whole number from 0 to the total number of questions for that submission.',
-      'ai_reasoning must list only FIB/SHORT_ANSWER questions in this exact format: Q{question_index}: {earned}/1 - {brief reason}; Q{question_index}: {earned}/1 - {brief reason}. Do not mention MCQ questions. If there are no FIB/SHORT_ANSWER questions, leave ai_reasoning empty. If it contains commas, wrap the field in double quotes.',
+      'Return exactly one row per submission_id. Calculate score as the total for all questions for that student: award 1 for each correct MCQ (where student_answer matches correct_key, 0 for mismatch), grade each FIB/SHORT_ANSWER/CODE question from 0.0 to 1.0, then round the final total to the nearest whole number. score must be a whole number from 0 to the total number of questions for that submission.',
+      'ai_reasoning must list only FIB/SHORT_ANSWER/CODE questions in this exact format: Q{question_index}: {earned}/1 - {brief reason}; Q{question_index}: {earned}/1 - {brief reason}. Do not mention MCQ questions. If there are no FIB/SHORT_ANSWER/CODE questions, leave ai_reasoning empty. If it contains commas, wrap the field in double quotes.',
       'Output only the completed CSV: no markdown, code fences, headings, notes, or text before or after it.',
       '',
       csvContent
@@ -1387,7 +1397,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const questionText = resp.question_text || qBank?.question_text || '';
         const questionType = normalizeQuestionType(resp.question_type || qBank?.type);
-        const rawStudentAnswer = extractStudentFriendlyCode(resp.student_answer || '').trim();
+        const rawStudentAnswer = getResponseAnswer(questionType, resp.student_answer).trim();
         const studentAnswer = (questionType === 'MCQ' && qBank)
           ? formatMcqAnswerLabel(normalizeMcqLetter(rawStudentAnswer, qBank), qBank)
           : rawStudentAnswer;
@@ -1441,7 +1451,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const studentResp = findStudentResponse(question, responseMaps);
       const questionType = normalizeQuestionType(question.type || studentResp?.question_type);
-      const rawStudentAnswer = studentResp ? extractStudentFriendlyCode(studentResp.student_answer || '').trim() : '';
+      const rawStudentAnswer = getResponseAnswer(questionType, studentResp?.student_answer).trim();
       const studentAnswer = questionType === 'MCQ'
         ? formatMcqAnswerLabel(normalizeMcqLetter(rawStudentAnswer, question), question)
         : rawStudentAnswer;
@@ -2154,7 +2164,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!Number.isInteger(index) || index < 1) return '';
 
     const entryMatch = String(aiReasoning || '').match(
-      new RegExp(`(?:FIB|SHORT_ANSWER)?\\s*Q${index}\\s*:\\s*([^;]+)`, 'i')
+      new RegExp(`(?:FIB|SHORT_ANSWER|CODE)?\\s*Q${index}\\s*:\\s*([^;]+)`, 'i')
     );
     const markMatch = entryMatch?.[1]?.match(/(?:\(\s*)?([0-9.]+)\s*\/\s*([0-9.]+)(?:\s*\))?/);
     return markMatch ? `${markMatch[1]} / ${markMatch[2]}` : '';
@@ -2275,7 +2285,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ${(() => {
                   const rawAns = question.studentAnswer || '';
                   if (!rawAns) return '<em class="text-slate-400">No answer</em>';
-                  if (qType === 'HTML') {
+                  if (qType === 'HTML' || qType === 'CODE') {
                     return `<div class="p-2 bg-slate-900 text-slate-100 font-mono text-[11px] rounded overflow-x-auto max-h-40"><pre><code>${escapeHtml(rawAns)}</code></pre></div>`;
                   }
                   if (qType === 'EXCEL' && rawAns.startsWith('[EXCEL_FILE]')) {
