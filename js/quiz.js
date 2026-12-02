@@ -347,6 +347,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     return 'html';
   }
 
+  function getQuestionStarterCode(questionText) {
+    const text = String(questionText || '');
+    const firstLineEnd = text.indexOf('\n');
+    if (firstLineEnd === -1) return '';
+    const code = text.slice(firstLineEnd + 1).replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+    return code.includes('__BLANK__') ? code : '';
+  }
+
   function sendPostMessageToIframe(targetWindow, type, payload, questionId) {
     if (!targetWindow) return;
     const currentQ = questions[currentIdx];
@@ -1133,7 +1141,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       optionsHtml = `
         ${hasWebEditor ? `<iframe
           id="quiz-code-editor"
-          src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=language-modes-1&amp;language=${language}"
+          src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=starter-preview-1&amp;language=${language}"
           title="CodeStudio IDE"
           class="block w-full rounded-xl border border-slate-300"
           style="height: clamp(420px, 75vh, 760px);"
@@ -1437,6 +1445,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       const frame = document.getElementById('quiz-code-editor');
       const answer = document.getElementById('quiz-code-answer');
       const status = document.getElementById('quiz-code-help');
+      if (frame) {
+        const starterCode = getQuestionStarterCode(q.question_text);
+        const initialCode = answer.value.trim() ? answer.value : starterCode;
+        if (initialCode) {
+          frame.addEventListener('load', () => {
+            frame.contentWindow?.postMessage({
+              type: 'LEVELUP_CODE_INIT',
+              code: initialCode,
+              livePreview: Boolean(starterCode)
+            }, CODESTUDIO_ORIGIN);
+          }, { once: true });
+        }
+      }
       document.getElementById('copy-editor-code')?.addEventListener('click', () => requestEditorCode(frame, answer, status));
       answer.addEventListener('input', () => saveAnswerWithTimestamp(q.id, answer.value, 'code'));
     }
