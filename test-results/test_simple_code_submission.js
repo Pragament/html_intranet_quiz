@@ -3,52 +3,6 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-console.log('=== Verifying Simple Code Submission (No HTML, CSS, JS JSON wrapper) ===\n');
-
-// 1. Check codestudio/app.js
-const codestudioJs = fs.readFileSync(path.join(__dirname, '..', 'codestudio', 'app.js'), 'utf8');
-
-// Ensure no JSON.stringify({ html, css, js }) is present in codestudio/app.js
-assert.ok(!codestudioJs.includes('JSON.stringify({ html, css, js'), 'codestudio/app.js must NEVER serialize code into { html, css, js } JSON');
-console.log('PASS [1/4]: Verified codestudio/app.js does not package code into JSON object.');
-
-// 2. Simulate CodeStudio getCodeContent with student code from the screenshot:
-function simulateGetCodeContent(html, css, js) {
-  const isBoilerplate = (str) => {
-    if (!str) return true;
-    const t = str.trim();
-    return !t || 
-           t === '/* Add your CSS here */' || 
-           t === '// Add your JavaScript here' || 
-           t === '<!-- Add your HTML code here -->' ||
-           (t.startsWith('/* Add your CSS here') && t.length < 50) ||
-           (t.startsWith('// Add your JavaScript here') && t.length < 50);
-  };
-
-  const cleanHtml = (html.trim() === '<!-- Add your HTML code here -->') ? '' : html;
-  const cleanCss = isBoilerplate(css) ? '' : css.trim();
-  const cleanJs = isBoilerplate(js) ? '' : js.trim();
-
-  if (!cleanCss && !cleanJs) {
-    return cleanHtml;
-  }
-
-  let combined = cleanHtml;
-  if (cleanCss) combined = `<style>\n${cleanCss}\n</style>\n\n` + combined;
-  if (cleanJs) combined = combined + `\n\n<script>\n${cleanJs}\n</script>`;
-  return combined;
-}
-
-const studentInput = 'a=1;\nb=2;\nc=(a=b);\nprint(c);';
-const submittedCode = simulateGetCodeContent(studentInput, '/* Add your CSS here */\n', '// Add your JavaScript here\n');
-
-assert.strictEqual(submittedCode, studentInput, 'Submitted code must equal pure student code');
-assert.ok(!submittedCode.includes('"html":'), 'Must NOT contain "html" JSON key');
-assert.ok(!submittedCode.includes('"css":'), 'Must NOT contain "css" JSON key');
-assert.ok(!submittedCode.includes('"js":'), 'Must NOT contain "js" JSON key');
-console.log('PASS [2/4]: Verified CodeStudio returns pure simple code for student submission.');
-
-// 3. Test Quiz extractStudentFriendlyCode unwraps any legacy JSON dump into pure simple code
 const quizJs = fs.readFileSync(path.join(__dirname, '..', 'js', 'quiz.js'), 'utf8');
 assert.ok(quizJs.includes('extractStudentFriendlyCode'), 'quiz.js must implement extractStudentFriendlyCode');
 
@@ -105,10 +59,10 @@ const legacyJsonDump = JSON.stringify({
 
 const cleaned = simulateExtractStudentFriendlyCode(legacyJsonDump);
 assert.strictEqual(cleaned, 'a=1;\nb=2;\nc=(a=b);\nprint(c);');
-console.log('PASS [3/4]: Verified legacy JSON dump is automatically unwrapped to simple code in quiz.js.');
+console.log('PASS [1/2]: Verified legacy JSON dump is automatically unwrapped to simple code in quiz.js.');
 
 // 4. Verify saveAnswerWithTimestamp saves simple code directly
 assert.ok(quizJs.includes('answers[qId] = extractStudentFriendlyCode(content)'), 'saveAnswerWithTimestamp must unwrap content with extractStudentFriendlyCode');
-console.log('PASS [4/4]: Verified saveAnswerWithTimestamp sanitizes code answer.');
+console.log('PASS [2/2]: Verified saveAnswerWithTimestamp sanitizes code answer.');
 
-console.log('\n>>> ALL 4 SIMPLE CODE VERIFICATIONS PASSED SUCCESSFULLY! <<<\n');
+console.log('\n>>> ALL 2 SIMPLE CODE VERIFICATIONS PASSED SUCCESSFULLY! <<<\n');

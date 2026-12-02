@@ -1,46 +1,103 @@
-// test-results/test_quiz_codestudio_flow.js
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
-console.log('=== Verifying Open CodeStudio Button -> CodeStudio Submit -> Quiz Type Bar Flow ===\n');
+const root = path.join(__dirname, '..');
+const quiz = fs.readFileSync(path.join(root, 'js', 'quiz.js'), 'utf8');
+const editorUrl = 'https://htmlstudio.technikh.com/quiz-embed.html?v=language-modes-1';
+const frames = [...quiz.matchAll(/<iframe\b[^>]*>/g)].map(([frame]) => frame);
 
-// 1. Read files
-const quizJs = fs.readFileSync(path.join(__dirname, '..', 'js', 'quiz.js'), 'utf8');
-const codestudioHtml = fs.readFileSync(path.join(__dirname, '..', 'codestudio', 'index.html'), 'utf8');
-const codestudioJs = fs.readFileSync(path.join(__dirname, '..', 'codestudio', 'app.js'), 'utf8');
+assert.equal(frames.filter(frame => frame.includes('src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=language-modes-1&amp;language=')).length, 1);
+assert.ok(!quiz.includes('codestudio/index.html'));
+assert.ok(!fs.existsSync(path.join(root, 'codestudio', 'index.html')));
 
-// 2. Check Quiz Card has Open CodeStudio button
-assert.ok(quizJs.includes('open-codestudio-btn'), 'Quiz page must render #open-codestudio-btn');
-assert.ok(quizJs.includes('🚀 Open CodeStudio'), 'Button text must invite student to open CodeStudio');
-assert.ok(quizJs.includes('window.launchCodeStudio'), 'Button must call window.launchCodeStudio');
-console.log('PASS [1/5]: Quiz Question Card renders "🚀 Open CodeStudio" button.');
+function sourceBetween(start, end) {
+  const from = quiz.indexOf(start);
+  const to = quiz.indexOf(end, from);
+  assert.ok(from >= 0 && to > from);
+  return quiz.slice(from, to);
+}
 
-// 3. Check Quiz Card has Quiz Type Bar (textarea)
-assert.ok(quizJs.includes('student-code-bar-'), 'Quiz page must render #student-code-bar-${q.id} textarea');
-assert.ok(quizJs.includes('Quiz Type Bar (Your HTML Code):'), 'Quiz Type Bar label must be present');
-assert.ok(quizJs.includes('student-code-bar-${q.id}'), 'Textarea id must be student-code-bar-${q.id}');
-console.log('PASS [2/5]: Quiz Question Card renders "Quiz Type Bar" code input area.');
+const renderStart = "    } else if (qType === 'CODE' || qType === 'HTML') {\n      questionTextDisplay.innerHTML";
+const render = sourceBetween(renderStart.replaceAll('\n', quiz.includes('\r\n') ? '\r\n' : '\n'), "    } else if (qType === 'EXCEL') {");
+const languageResolver = sourceBetween('function resolveCodeLanguage', 'function sendPostMessageToIframe');
+const cases = [
+  ['CODE', 'Write a page', 'html'],
+  ['HTML', 'Create an HTML page with CSS and JavaScript.', 'html'],
+  ['CSS', 'Style this page', 'css'],
+  ['Java', 'Check whether a number is even.', 'java'],
+  ['CODE', 'Write a complete Java method named isEven.', 'java'],
+  ['JavaScript', 'Calculate the sum', 'javascript'],
+  ['CODE', 'Write JavaScript to update an HTML heading.', 'javascript'],
+  ['CODE', 'Use CSS to style the paragraph.', 'css'],
+  ['CODE', 'Style the paragraph.', 'css', 'CSS Selectors']
+];
+for (const [type, prompt, language, syllabusTag] of cases) {
+  const markup = vm.runInNewContext(
+    languageResolver + 'let optionsHtml; if (false) {' + render + '} optionsHtml;',
+    {
+      CODESTUDIO_ORIGIN: new URL(editorUrl).origin,
+      qType: type === 'HTML' ? 'HTML' : 'CODE', q: {type, question_text: prompt, syllabus_tag: syllabusTag}, questionTextDisplay: {},
+      formatQuestionText: String, selectedAns: '<h1>Hello</h1>',
+      extractStudentFriendlyCode: String,
+      escapeHtml: value => value.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    }
+  );
+  if (language === 'java') {
+    assert.ok(!markup.includes('<iframe'));
+    assert.ok(markup.includes('Java code to submit'));
+    assert.ok(!markup.includes('copy-editor-code'));
+  } else {
+    assert.ok(markup.includes('src="' + editorUrl + '&amp;language=' + language + '"'));
+  }
+  assert.ok(markup.includes('id="quiz-code-answer"'));
+  assert.ok(markup.includes('&lt;h1&gt;Hello&lt;/h1&gt;'));
 
-// 4. Check CodeStudio has Submit Button & Submit Handler
-assert.ok(codestudioHtml.includes('id="levelup-submit-btn"'), 'CodeStudio must render #levelup-submit-btn');
-assert.ok(codestudioHtml.includes('submitToLevelUpQuiz()'), 'CodeStudio button must call submitToLevelUpQuiz()');
-assert.ok(codestudioJs.includes('window.submitToLevelUpQuiz = function()'), 'codestudio/app.js must define submitToLevelUpQuiz');
-assert.ok(codestudioJs.includes('CODESTUDIO_TRANSFER_CODE'), 'submitToLevelUpQuiz must post CODESTUDIO_TRANSFER_CODE');
-assert.ok(codestudioJs.includes('levelup_codestudio_submission'), 'submitToLevelUpQuiz must broadcast via localStorage');
-console.log('PASS [3/5]: CodeStudio includes "🚀 Submit Code to Quiz" button and transfer handlers.');
+  const saved = [];
+  vm.runInNewContext(
+    sourceBetween('function resolveQuestionType', 'function sendPostMessageToIframe') +
+    sourceBetween('function saveCurrentAnswer', 'window.triggerFsSubmit') +
+    'saveCurrentAnswer();',
+    {
+      questions: [{id: 'q1', type}],
+      currentIdx: 0,
+      document: {getElementById: id => id === 'quiz-code-answer' ? {value: '<h1>Hello</h1>'} : null},
+      saveAnswerWithTimestamp: (...args) => saved.push(args)
+    }
+  );
+  assert.deepEqual(saved, [['q1', '<h1>Hello</h1>', 'code']]);
+}
+console.log('Hosted CodeStudio iframe and answer capture passed for web modes, with direct answer capture for Java.');
 
-// 5. Check Quiz Page receives the code and updates the Quiz Type Bar
-assert.ok(quizJs.includes('applyCodeStudioAnswer'), 'quiz.js must implement applyCodeStudioAnswer()');
-assert.ok(quizJs.includes('codeBar.value = code'), 'applyCodeStudioAnswer must update the Quiz Type Bar textarea value');
-assert.ok(quizJs.includes('saveAnswerWithTimestamp(targetQId, code)'), 'applyCodeStudioAnswer must save the answer for quiz submission');
-assert.ok(quizJs.includes('levelup_codestudio_submission'), 'quiz.js must listen for localStorage cross-window broadcast');
-console.log('PASS [4/5]: Quiz page receives code and populates Quiz Type Bar & answers store.');
-
-// 6. Check Quiz Submission preserves the code from the Quiz Type Bar
-assert.ok(quizJs.includes('saveCurrentAnswer()'), 'quiz.js must save answer before submission');
-assert.ok(quizJs.includes('const codeBar = document.getElementById(`student-code-bar-${q.id}`)'), 'saveCurrentAnswer must read from student-code-bar');
-assert.ok(quizJs.includes('saveAnswerWithTimestamp(q.id, codeBar.value)'), 'saveCurrentAnswer must save student-code-bar value');
-console.log('PASS [5/5]: Quiz submission retrieves code from Quiz Type Bar for final submission.');
-
-console.log('\n>>> ALL 5 END-TO-END FLOW CHECKS PASSED SUCCESSFULLY! <<<\n');
+const posted = [];
+const frameWindow = { postMessage: (message, origin) => posted.push({ message, origin }) };
+const frame = { isConnected: true, contentWindow: frameWindow };
+const status = { textContent: '' };
+const answer = { value: 'previous', dispatchEvent: event => assert.equal(event.type, 'input') };
+let receiveMessage;
+const context = vm.createContext({
+  frame, answer, status, Event, clearTimeout, setTimeout,
+  window: { addEventListener: (type, callback) => { receiveMessage = callback; } },
+  isTrustedEditorOrigin: () => false
+});
+vm.runInContext(
+  'const CODESTUDIO_ORIGIN = "https://htmlstudio.technikh.com"; let codeCopySequence = 0; let pendingCodeCopy;' +
+  sourceBetween('function requestEditorCode', 'function saveAttachmentsToSession') +
+  'requestEditorCode(frame, answer, status);',
+  context
+);
+assert.equal(posted[0].origin, 'https://htmlstudio.technikh.com');
+assert.equal(posted[0].message.type, 'LEVELUP_CODE_REQUEST');
+const response = {
+  origin: posted[0].origin, source: frameWindow,
+  data: { type: 'LEVELUP_CODE_RESPONSE', requestId: posted[0].message.requestId, code: '<h1>Copied</h1>' }
+};
+receiveMessage({ ...response, origin: 'https://unrelated.example' });
+receiveMessage({ ...response, source: {} });
+receiveMessage({ ...response, data: { ...response.data, requestId: 0 } });
+assert.equal(answer.value, 'previous');
+receiveMessage(response);
+assert.equal(answer.value, '<h1>Copied</h1>');
+assert.equal(status.textContent, 'Code copied to your answer.');
+console.log('Editor code copy passed origin, iframe, and request checks.');

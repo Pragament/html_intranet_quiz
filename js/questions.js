@@ -147,9 +147,9 @@ Use these exact headers in the first row:
 type,question,option1,option2,option3,option4,correct_option,subject
 
 Rules:
-1. 'type' can be: MCQ, FIB, or Short Answer.
+1. 'type' can be: MCQ, FIB, Short Answer, CODE, CSS, JavaScript, or Java.
 2. For MCQ: Fill in option1 to option4. 'correct_option' must be A, B, C, or D.
-3. For FIB & Short Answer: Leave option1, option2, option3, and option4 completely blank. Put the actual text answer inside 'correct_option'.`;
+3. For FIB, Short Answer, CODE, CSS, JavaScript, and Java: Leave option1 through option4 blank. Put the expected answer or reference solution in 'correct_option'.`;
 
       try {
         if (typeof window.copyToClipboard === 'function') {
@@ -476,20 +476,7 @@ Rules:
     }
 
     const recordsToInsert = dataRows.map(row => {
-      const rawType = (row.type || '').trim().toUpperCase() || 'MCQ';
-
-      let qType = 'MCQ';
-      if (rawType === 'FIB' || rawType === 'FILL IN THE BLANK') {
-        qType = 'FIB';
-      } else if (rawType === 'SHORT ANSWER' || rawType === 'SA' || rawType === 'SHORTANSWER') {
-        qType = 'Short Answer';
-      } else if (rawType === 'HTML' || rawType === 'CODESTUDIO') {
-        qType = 'HTML';
-      } else if (rawType === 'EXCEL' || rawType === 'XLSX' || rawType === 'TABLE') {
-        qType = 'EXCEL';
-      }
-
-      const isMCQ = (qType === 'MCQ');
+      const qType = normalizeQuestionType(row.type);
 
       return {
         teacher_id: user.id,
@@ -699,6 +686,10 @@ Rules:
     if (rawType === 'SHORT ANSWER' || rawType === 'SA' || rawType === 'SHORTANSWER') {
       return 'Short Answer';
     }
+    if (rawType === 'CODE' || rawType === 'CODE TYPE') return 'CODE';
+    if (rawType === 'CSS') return 'CSS';
+    if (rawType === 'JAVA') return 'Java';
+    if (rawType === 'JAVASCRIPT' || rawType === 'JS') return 'JavaScript';
     if (rawType === 'HTML' || rawType === 'CODESTUDIO') {
       return 'HTML';
     }
