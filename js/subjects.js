@@ -269,6 +269,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const rawType = String(type || 'MCQ').trim().toUpperCase();
     if (rawType === 'FIB' || rawType === 'FILL IN THE BLANK' || rawType === 'FILL IN THE BLANKS') return 'FIB';
     if (rawType === 'SHORT ANSWER' || rawType === 'SA' || rawType === 'SHORTANSWER') return 'Short Answer';
+    if (rawType === 'CODE' || rawType === 'CODE TYPE') return 'CODE';
+    if (rawType === 'CSS') return 'CSS';
+    if (rawType === 'JAVA') return 'Java';
+    if (rawType === 'JAVASCRIPT' || rawType === 'JS') return 'JavaScript';
     if (rawType === 'HTML' || rawType === 'CODESTUDIO') return 'HTML';
     if (rawType === 'EXCEL' || rawType === 'XLSX' || rawType === 'TABLE') return 'EXCEL';
     return 'MCQ';
