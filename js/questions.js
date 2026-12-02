@@ -149,7 +149,18 @@ type,question,option1,option2,option3,option4,correct_option,subject
 Rules:
 1. 'type' can be: MCQ, FIB, Short Answer, CODE, CSS, JavaScript, or Java.
 2. For MCQ: Fill in option1 to option4. 'correct_option' must be A, B, C, or D.
-3. For FIB, Short Answer, CODE, CSS, JavaScript, and Java: Leave option1 through option4 blank. Put the expected answer or reference solution in 'correct_option'.`;
+3. For FIB and Short Answer: Leave option1 through option4 blank and put the expected answer in 'correct_option'.
+4. For CODE (HTML), CSS, JavaScript, and Java: Make each question a code-completion exercise. In the 'question' field, put a short instruction describing the expected behavior on the first line. Start the starter code on the next line and put only code on the remaining lines. Replace one meaningful expression, statement, or small block with the exact marker __BLANK__. Leave enough surrounding code for the student to work out what belongs there. Ask the student to replace __BLANK__ and submit the complete code. Leave option1 through option4 blank.
+5. For code exercises, put the full completed code in 'correct_option'. The completed code must match the starter code with only __BLANK__ replaced. Keep the completed answer out of the question text.
+6. Use real line breaks for multiline code inside double-quoted CSV fields. Quote fields containing commas, double quotes, or line breaks. Escape a double quote inside a quoted CSV field by writing it twice. Do not use code fences around the starter code or answer key.
+
+Example of one code-completion CSV row (generate new rows for the requested topic):
+CSS,"Replace __BLANK__ so the heading text is blue. Submit the complete CSS.
+h1 {
+  color: __BLANK__;
+}",,,,,"h1 {
+  color: blue;
+}",CSS`;
 
       try {
         if (typeof window.copyToClipboard === 'function') {
