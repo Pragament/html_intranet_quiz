@@ -76,4 +76,52 @@ $$;
 revoke all on function public.admin_quiz_records(uuid, uuid, integer) from public, anon, authenticated;
 grant execute on function public.admin_quiz_records(uuid, uuid, integer) to authenticated;
 
+-- The teacher directory shares the same admin-only access as quiz records.
+create or replace function public.admin_teacher_records(
+  teacher_id_filter uuid default null,
+  page_offset integer default 0
+)
+returns setof jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1 from auth.users u
+    where u.id = auth.uid()
+      and u.raw_app_meta_data -> 'quiz_admin' = 'true'::jsonb
+  ) then
+    raise exception 'Admin access required' using errcode = '42501';
+  end if;
+
+  if teacher_id_filter is null then
+    return query
+      select jsonb_build_object(
+        'id', p.id,
+        'name', coalesce(nullif(p.full_name, ''), p.email),
+        'email', p.email,
+        'quiz_count', (select count(*) from public.quizzes q where q.teacher_id = p.id)
+      )
+      from public.profiles p
+      order by lower(coalesce(nullif(p.full_name, ''), p.email)), p.id
+      offset greatest(page_offset, 0) limit 51;
+  else
+    return query
+      select jsonb_build_object(
+        'id', q.id, 'title', q.title, 'access_code', q.access_code,
+        'question_count', q.question_count
+      )
+      from public.quizzes q
+      where q.teacher_id = teacher_id_filter
+      order by q.created_at desc, q.id desc
+      offset greatest(page_offset, 0) limit 51;
+  end if;
+end;
+$$;
+
+revoke all on function public.admin_teacher_records(uuid, integer) from public, anon, authenticated;
+grant execute on function public.admin_teacher_records(uuid, integer) to authenticated;
+
 commit;
