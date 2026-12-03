@@ -1,4 +1,5 @@
 document.addEventListener('DOMContentLoaded', async () => {
+  window.lucide?.createIcons();
   const login = document.getElementById('admin-login');
   const signOut = document.getElementById('admin-sign-out');
   const records = document.getElementById('admin-records');
@@ -8,7 +9,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const back = document.getElementById('admin-back');
   const previous = document.getElementById('admin-prev');
   const next = document.getElementById('admin-next');
+  const quizzesView = document.getElementById('admin-view-quizzes');
+  const teachersView = document.getElementById('admin-view-teachers');
   const pageSize = 50;
+  let view = 'quizzes';
+  let teacher;
+  let teacherOffset = 0;
   let quiz;
   let result;
   let quizOffset = 0;
@@ -39,12 +45,57 @@ document.addEventListener('DOMContentLoaded', async () => {
     status.textContent = message;
   }
 
+  function currentOffset() {
+    if (quiz) return resultOffset;
+    if (view === 'teachers' && !teacher) return teacherOffset;
+    return quizOffset;
+  }
+
+  function renderTeachers(rows) {
+    if (!rows.length) {
+      list.append(node('p', 'No teachers found.', 'py-3'));
+      return;
+    }
+    const container = node('div', '', 'overflow-x-auto');
+    const table = node('table', '', 'w-full text-left');
+    table.setAttribute('aria-labelledby', 'admin-heading');
+    const header = table.createTHead().insertRow();
+    for (const label of ['Teacher', 'Email', 'Quizzes']) {
+      const cell = node('th', label, 'px-3 py-2 border-b border-slate-200');
+      cell.scope = 'col';
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const row of rows.slice(0, pageSize)) {
+      const button = node('button', row.name, 'text-left text-blue-700 font-semibold');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        teacher = row;
+        quizOffset = 0;
+        loadRecords();
+      });
+      const line = body.insertRow();
+      const name = node('td', '', 'p-3 border-b border-slate-200');
+      name.append(button);
+      line.append(name, node('td', row.email, 'p-3 border-b border-slate-200'),
+        node('td', row.quiz_count, 'p-3 border-b border-slate-200'));
+    }
+    container.append(table);
+    list.append(container);
+  }
+
   function render(rows) {
     heading.textContent = result ? result.student_name : quiz ? quiz.title : 'All teachers? quizzes';
-    back.classList.toggle('hidden', !quiz);
-    back.textContent = result ? 'Back to submissions' : 'Back to all quizzes';
-    previous.classList.toggle('hidden', Boolean(result) || (quiz ? resultOffset : quizOffset) === 0);
+    if (!quiz && view === 'teachers') heading.textContent = teacher ? teacher.name + ' ? Quizzes' : 'Teachers';
+    back.classList.toggle('hidden', !quiz && !teacher);
+    back.textContent = result ? 'Back to submissions' : quiz ? 'Back to quizzes' : 'Back to teachers';
+    previous.classList.toggle('hidden', Boolean(result) || currentOffset() === 0);
     next.classList.toggle('hidden', Boolean(result) || rows.length <= pageSize);
+
+    if (view === 'teachers' && !teacher) {
+      renderTeachers(rows);
+      return;
+    }
 
     if (result) {
       const submission = rows[0];
@@ -95,7 +146,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           loadRecords();
         }));
       } else {
-        list.append(action(row.title, row.teacher + ' ? ' + row.access_code + ' ? ' + row.question_count + ' questions', () => {
+        list.append(action(row.title, (row.teacher || teacher?.name || '') + ' ? ' + row.access_code + ' ? ' + row.question_count + ' questions', () => {
           quiz = row;
           resultOffset = 0;
           loadRecords();
@@ -109,15 +160,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     list.replaceChildren();
     records.classList.add('hidden');
     status.textContent = 'Loading?';
-    const {data, error} = await window.supabaseClient.rpc('admin_quiz_records', {
-      quiz_id_filter: quiz?.id ?? null,
-      result_id_filter: result?.id ?? null,
-      page_offset: quiz ? resultOffset : quizOffset
-    });
+    quizzesView.setAttribute('aria-pressed', String(view === 'quizzes'));
+    teachersView.setAttribute('aria-pressed', String(view === 'teachers'));
+
+    const {data, error} = view === 'teachers' && !quiz
+      ? await window.supabaseClient.rpc('admin_teacher_records', {
+        teacher_id_filter: teacher?.id ?? null,
+        page_offset: currentOffset()
+      })
+      : await window.supabaseClient.rpc('admin_quiz_records', {
+        quiz_id_filter: quiz?.id ?? null,
+        result_id_filter: result?.id ?? null,
+        page_offset: currentOffset()
+      });
     if (currentRequest !== requestNumber) return;
     if (error) {
       if (error.code === '42501') {
         deny('This account does not have admin access.');
+      } else if (error.code === 'PGRST202' && view === 'teachers') {
+        records.classList.remove('hidden');
+        heading.textContent = 'Teachers';
+        back.classList.add('hidden');
+        previous.classList.add('hidden');
+        next.classList.add('hidden');
+        status.textContent = 'Run the updated admin SQL setup to enable the Teachers table.';
       } else {
         const message = error.code === 'PGRST202'
           ? 'Admin access is not configured in this database.'
@@ -135,15 +201,29 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function movePage(direction) {
     if (quiz) resultOffset = Math.max(0, resultOffset + direction * pageSize);
+    else if (view === 'teachers' && !teacher) teacherOffset = Math.max(0, teacherOffset + direction * pageSize);
     else quizOffset = Math.max(0, quizOffset + direction * pageSize);
     loadRecords();
   }
 
+  function changeView(nextView) {
+    view = nextView;
+    teacher = undefined;
+    quiz = undefined;
+    result = undefined;
+    quizOffset = 0;
+    teacherOffset = 0;
+    loadRecords();
+  }
+
+  quizzesView.addEventListener('click', () => changeView('quizzes'));
+  teachersView.addEventListener('click', () => changeView('teachers'));
   previous.addEventListener('click', () => movePage(-1));
   next.addEventListener('click', () => movePage(1));
   back.addEventListener('click', () => {
     if (result) result = undefined;
-    else quiz = undefined;
+    else if (quiz) quiz = undefined;
+    else teacher = undefined;
     loadRecords();
   });
 
@@ -151,6 +231,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     event.preventDefault();
     const button = login.querySelector('button[type="submit"]');
     button.disabled = true;
+    button.textContent = 'Signing in?';
     try {
       const {error} = await window.supabaseClient.auth.signInWithPassword({
         email: login.elements.email.value.trim(),
@@ -164,6 +245,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       await loadRecords();
     } finally {
       button.disabled = false;
+      button.textContent = 'Sign in';
     }
   });
 
@@ -179,6 +261,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     result = undefined;
     quizOffset = 0;
     resultOffset = 0;
+    teacherOffset = 0;
+    teacher = undefined;
+    view = 'quizzes';
     deny('');
   });
 

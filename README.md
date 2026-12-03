@@ -88,7 +88,7 @@ set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"quiz_admi
 where id = 'REPLACE_WITH_AUTH_USER_UUID'::uuid;
 ```
 
-Open **Admin login** from the sign-in page. Choose a quiz to review its student submissions. To revoke access, remove the key from the account?s app metadata in SQL Editor.
+Open **Admin login** from the sign-in page. Use **Teachers** to browse teachers and their quizzes, or choose a quiz from **All quizzes** to review its student submissions. To revoke access, remove the key from the account?s app metadata in SQL Editor.
 
 ```sql
 update auth.users
