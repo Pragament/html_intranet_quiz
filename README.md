@@ -77,6 +77,25 @@ window.SUPABASE_URL = "https://your-project-id.supabase.co";
 window.SUPABASE_ANON_KEY = "your-anon-public-key";
 ```
 
+### Admin access
+Run [supabase_admin_access.sql](supabase_admin_access.sql) in the Supabase SQL Editor after setting up the database. For an existing database, run only the admin script.
+
+Create an email/password account in **Authentication ? Users** or choose an existing account. In SQL Editor, grant that account access by replacing the UUID below with its Auth user ID.
+
+```sql
+update auth.users
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"quiz_admin": true}'::jsonb
+where id = 'REPLACE_WITH_AUTH_USER_UUID'::uuid;
+```
+
+Open **Admin login** from the sign-in page. Choose a quiz to review its student submissions. To revoke access, remove the key from the account?s app metadata in SQL Editor.
+
+```sql
+update auth.users
+set raw_app_meta_data = raw_app_meta_data - 'quiz_admin'
+where id = 'REPLACE_WITH_AUTH_USER_UUID'::uuid;
+```
+
 ### 4. Run locally
 ```bash
 npx -y serve . -l 8080
