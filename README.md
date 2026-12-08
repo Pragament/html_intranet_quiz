@@ -78,23 +78,57 @@ window.SUPABASE_ANON_KEY = "your-anon-public-key";
 ```
 
 ### Admin access
-Run [supabase_admin_access.sql](supabase_admin_access.sql) in the Supabase SQL Editor after setting up the database. For an existing database, run only the admin script.
 
-Create an email/password account in **Authentication ? Users** or choose an existing account. In SQL Editor, grant that account access by replacing the UUID below with its Auth user ID.
+Run these steps in the Supabase project used by your LevelUp site.
+
+#### Install or update admin access
+
+For a new database, run [supabase_schema.sql](supabase_schema.sql) first. In **SQL Editor ? New query**, paste and run the entire [supabase_admin_access.sql](supabase_admin_access.sql) script. For an existing database, run only the admin script. You can rerun it to add the Teachers table support while keeping existing admin grants.
+
+The install script returns no rows on success. This optional check should show both function names.
+
+```sql
+select
+  to_regprocedure('public.admin_quiz_records(uuid,uuid,integer)') as quiz_records,
+  to_regprocedure('public.admin_teacher_records(uuid,integer)') as teacher_records;
+```
+
+#### Grant admin access
+
+In **Authentication ? Users**, create an email/password account or choose an existing account. Copy its **User UID**, replace `NEW_ADMIN_USER_UID` below, and run the query. Confirm that it returns the intended email.
 
 ```sql
 update auth.users
-set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"quiz_admin": true}'::jsonb
-where id = 'REPLACE_WITH_AUTH_USER_UUID'::uuid;
+set raw_app_meta_data =
+  coalesce(raw_app_meta_data, '{}'::jsonb) || '{"quiz_admin": true}'::jsonb
+where id = 'NEW_ADMIN_USER_UID'::uuid
+returning id, email;
 ```
 
-Open **Admin login** from the sign-in page. Use **Teachers** to browse teachers and their quizzes, or choose a quiz from **All quizzes** to review its student submissions. To revoke access, remove the key from the account?s app metadata in SQL Editor.
+#### List current admins
+
+```sql
+select id, email
+from auth.users
+where raw_app_meta_data -> 'quiz_admin' = 'true'::jsonb
+order by email;
+```
+
+#### Remove an old admin
+
+If you are replacing the only admin, grant the new account access and test its login first. Use the list query above to identify the old account. Replace `OLD_ADMIN_USER_UID` with that account?s ID.
 
 ```sql
 update auth.users
 set raw_app_meta_data = raw_app_meta_data - 'quiz_admin'
-where id = 'REPLACE_WITH_AUTH_USER_UUID'::uuid;
+where id = 'OLD_ADMIN_USER_UID'::uuid
+  and raw_app_meta_data -> 'quiz_admin' = 'true'::jsonb
+returning id, email;
 ```
+
+Confirm the result shows the old admin?s email. If zero rows are returned, check the UID against the current admin list. This removes admin access immediately and keeps the user account.
+
+Open the shield button on the sign-in page to use **Admin login**. Choose **Teachers** to browse quizzes by teacher or **All quizzes** to review submissions across teachers.
 
 ### 4. Run locally
 ```bash
