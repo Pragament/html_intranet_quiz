@@ -231,11 +231,8 @@ create index if not exists idx_students_admission_phone on public.students (admi
 -- Enable RLS on students
 alter table public.students enable row level security;
 
--- Student verification policy: allow anon and authenticated users to select students to verify login credentials
+-- Apply supabase_student_verification.sql to enable student sign-in via RPC.
 drop policy if exists "Allow students to verify credentials" on public.students;
-create policy "Allow students to verify credentials"
-  on public.students for select
-  using (true);
 
 -- Allow authenticated teachers to manage student records
 drop policy if exists "Teachers manage students" on public.students;
@@ -260,24 +257,7 @@ on conflict (admission_number) do nothing;
 -- ============================================================
 -- 8. Hostel / Class 9 Roster Verification (For hostel_9_class_2026_27)
 -- ============================================================
--- Enable RLS and grant anon SELECT so students can verify admission & phone number
-alter table public.hostel_9_class_2026_27 enable row level security;
-
-drop policy if exists "Allow students to verify credentials" on public.hostel_9_class_2026_27;
-create policy "Allow students to verify credentials"
-  on public.hostel_9_class_2026_27 for select
-  using (true);
-
--- (Optional) Create unified students view mapping from hostel_9_class_2026_27
-create or replace view public.students as
-select 
-  "SNO"::text as id,
-  "ADMIN"::text as admission_number,
-  "PH-1"::text as phone_number,
-  "STUDENT NAME" as name,
-  "CLASS" as grade_or_class
-from public.hostel_9_class_2026_27;
-
-grant select on public.students to anon, authenticated;
+-- The optional imported roster is supported directly by the verification RPC.
+alter table if exists public.hostel_9_class_2026_27 enable row level security;
 
 
