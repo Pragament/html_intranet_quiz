@@ -385,6 +385,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!q) return 'MCQ';
     const rawType = (q.type || '').trim().toUpperCase();
     if (rawType === 'BLOCK CODING' || rawType === 'BLOCK_CODING') return 'Block Coding';
+    const text = String(q.question_text || '').toLowerCase();
+    if (['SHORT ANSWER', 'SHORT_ANSWER', 'SHORTANSWER', 'SA'].includes(rawType)
+        && /\bcopy\s+recipe\s+to\s+answer\b/.test(text)) return 'Block Coding';
     if (rawType === 'MCQ') return 'MCQ';
     if (rawType === 'FIB' || rawType === 'FILL IN THE BLANKS') return 'FIB';
     if (['CODE', 'CODE TYPE', 'CSS', 'JAVASCRIPT', 'JS', 'JAVA'].includes(rawType)) return 'CODE';
@@ -393,7 +396,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Smart auto-detection fallback:
     // If the question text explicitly asks to write HTML code or spreadsheet formulas
-    const text = String(q.question_text || '').toLowerCase();
     if (/\b(write|create|build|code|design)\s+(an?\s+)?html\b/.test(text) || /\bhtml\s+code\b/.test(text)) {
       return 'HTML';
     }
