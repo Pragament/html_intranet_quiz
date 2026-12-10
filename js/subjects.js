@@ -273,6 +273,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (rawType === 'CSS') return 'CSS';
     if (rawType === 'JAVA') return 'Java';
     if (rawType === 'JAVASCRIPT' || rawType === 'JS') return 'JavaScript';
+    if (rawType === 'BLOCK CODING' || rawType === 'BLOCK_CODING') return 'Block Coding';
     if (rawType === 'HTML' || rawType === 'CODESTUDIO') return 'HTML';
     if (rawType === 'EXCEL' || rawType === 'XLSX' || rawType === 'TABLE') return 'EXCEL';
     return 'MCQ';

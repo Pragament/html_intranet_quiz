@@ -50,6 +50,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updateQuestionTypeUI() {
     const qType = questionTypeSelect ? questionTypeSelect.value : 'MCQ';
     const isMCQ = qType === 'MCQ';
+    document.getElementById('block-coding-hint')?.classList.toggle('hidden', qType !== 'Block Coding');
 
     if (mcqFieldsContainer) {
       if (isMCQ) {
@@ -697,6 +698,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
 
   function normalizeQuestionType(type) {
     const rawType = String(type || 'MCQ').trim().toUpperCase();
+    if (rawType === 'BLOCK CODING' || rawType === 'BLOCK_CODING') return 'Block Coding';
     if (rawType === 'FIB' || rawType === 'FILL IN THE BLANK' || rawType === 'FILL IN THE BLANKS') {
       return 'FIB';
     }
