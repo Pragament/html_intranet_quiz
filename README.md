@@ -105,6 +105,8 @@ where id = 'NEW_ADMIN_USER_UID'::uuid
 returning id, email;
 ```
 
+Admins may also use **Continue with Google** if the Google provider is enabled and their Google Auth account has the admin grant. In Supabase **Authentication ? URL Configuration**, add the exact admin page address (for example, `https://levelup.technikh.com/admin.html`) to **Redirect URLs**.
+
 #### List current admins
 
 ```sql
