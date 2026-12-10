@@ -675,163 +675,31 @@ window.normalizePhoneNumber = function(phone) {
   return String(phone).replace(/\D/g, ''); // Extract numeric digits only
 };
 
-// Verify student credentials against Supabase (supports hostel_9_class_2026_27 and public.students tables)
+// Verify student credentials without downloading the student directory.
 window.verifyStudentCredentials = async function(admissionNumber, phoneNumber) {
-  const cleanAdm = String(admissionNumber || '').trim();
-  const cleanPhone = String(phoneNumber || '').trim();
-
-  if (!cleanAdm) {
-    return { success: false, error: 'Admission Number is required.' };
-  }
-  if (!cleanPhone) {
-    return { success: false, error: 'Phone Number is required.' };
+  const admission = String(admissionNumber || '').trim();
+  const phone = window.normalizePhoneNumber(phoneNumber);
+  if (!admission) return { success: false, error: 'Admission Number is required.' };
+  if (phone.length < 10 || phone.length > 15) {
+    return { success: false, error: 'Enter your registered phone number.' };
   }
 
-  if (typeof window.ensureSupabaseClient === 'function') {
+  try {
     await window.ensureSupabaseClient();
-  }
-
-  if (!window.supabaseClient) {
-    return {
-      success: false,
-      error: 'Supabase client is not connected. Please verify your Supabase URL and Anon Key in config.js.'
-    };
-  }
-
-  const normCleanPhone = window.normalizePhoneNumber(cleanPhone);
-  // Candidate tables in Supabase: user's specific table hostel_9_class_2026_27 and standard students
-  const candidateTables = ['hostel_9_class_2026_27', 'students'];
-  let foundTableWithRLSIssue = false;
-  let targetTableWithRLS = '';
-  let foundTable = false;
-
-  for (const tableName of candidateTables) {
-    try {
-      const { data, error } = await window.supabaseClient
-        .from(tableName)
-        .select('*');
-
-      if (error) {
-        // If table doesn't exist in Supabase schema cache, continue to next candidate table
-        if (
-          error.code === '42P01' ||
-          error.code === 'PGRST205' ||
-          (error.message && (error.message.includes('does not exist') || error.message.includes('schema cache')))
-        ) {
-          continue;
-        }
-        console.warn(`Error querying table '${tableName}':`, error);
-        continue;
-      }
-
-      foundTable = true;
-      const rows = data || [];
-
-      // If the table exists in Supabase but returns 0 rows, check if RLS is enabled without an anon policy
-      if (rows.length === 0) {
-        foundTableWithRLSIssue = true;
-        targetTableWithRLS = tableName;
-        continue;
-      }
-
-      // Search rows in this table
-      const matched = rows.find(row => {
-        // Extract admission number from various column names (ADMIN, admission_number, admission_no, roll_no, etc.)
-        const rowAdm = String(
-          row.ADMIN ?? row.admin ?? row.admission_number ?? row.admission_no ?? row.roll_no ?? ''
-        ).trim();
-
-        if (rowAdm.toLowerCase() !== cleanAdm.toLowerCase()) {
-          return false;
-        }
-
-        // Admission matched! Now verify phone number
-        const rowPhone = String(
-          row['PH-1'] ?? row['ph-1'] ?? row['PH_1'] ?? row.phone_number ?? row.phone ?? row.mobile ?? ''
-        ).trim();
-        const normRowPhone = window.normalizePhoneNumber(rowPhone);
-
-        // 1. Exact string match
-        if (rowPhone === cleanPhone) return true;
-
-        // 2. Normalized numeric digits match
-        if (normRowPhone && normCleanPhone) {
-          if (normRowPhone === normCleanPhone) return true;
-          // Match 10-digit suffix (ignores country code prefixes like +91 or 0)
-          if (normRowPhone.length >= 10 && normCleanPhone.length >= 10) {
-            return normRowPhone.slice(-10) === normCleanPhone.slice(-10);
-          }
-        }
-        return false;
-      });
-
-      if (matched) {
-        const studentName = String(
-          matched['STUDENT NAME'] ?? matched['student_name'] ?? matched.name ?? matched.full_name ?? `Student ${cleanAdm}`
-        ).trim();
-        const studentAdm = String(
-          matched.ADMIN ?? matched.admin ?? matched.admission_number ?? matched.admission_no ?? cleanAdm
-        ).trim();
-        const studentPhone = String(
-          matched['PH-1'] ?? matched['ph-1'] ?? matched.phone_number ?? matched.phone ?? cleanPhone
-        ).trim();
-        const studentClass = String(
-          matched.CLASS ?? matched.class ?? matched.grade_or_class ?? ''
-        ).trim();
-
-        return {
-          success: true,
-          student: {
-            id: matched.SNO ?? matched.id ?? studentAdm,
-            name: studentName,
-            student_name: studentName,
-            admission_number: studentAdm,
-            phone_number: studentPhone,
-            grade_or_class: studentClass
-          }
-        };
-      }
-
-      // Check if admission number was found but phone number was incorrect
-      const admOnlyMatch = rows.find(row => {
-        const rowAdm = String(
-          row.ADMIN ?? row.admin ?? row.admission_number ?? row.admission_no ?? row.roll_no ?? ''
-        ).trim();
-        return rowAdm.toLowerCase() === cleanAdm.toLowerCase();
-      });
-
-      if (admOnlyMatch) {
-        return {
-          success: false,
-          error: `Phone number does not match our records for Admission Number "${cleanAdm}". Please enter your registered phone number.`
-        };
-      }
-    } catch (err) {
-      console.warn(`Exception inspecting table ${tableName}:`, err);
+    if (!window.supabaseClient) {
+      return { success: false, error: 'Student sign-in is unavailable. Contact your administrator.' };
     }
+    const { data, error } = await window.supabaseClient.rpc('verify_student_credentials', {
+      p_admission_number: admission,
+      p_phone_number: phone
+    });
+    if (error) throw error;
+    if (data?.admission_number) return { success: true, student: data };
+    return { success: false, error: 'Student sign-in could not be verified. Check your details or try again in five minutes.' };
+  } catch (error) {
+    console.warn('Student verification request failed:', error?.code || error?.name);
+    return { success: false, error: 'Student sign-in is unavailable. Contact your administrator.' };
   }
-
-  // If table exists but RLS is blocking anon select
-  if (foundTableWithRLSIssue) {
-    return {
-      success: false,
-      isRlsIssue: true,
-      error: `Table '${targetTableWithRLS}' exists in Supabase, but Row Level Security (RLS) is blocking read access for student logins. Please click 'Add RLS policy' on '${targetTableWithRLS}' in your Supabase dashboard or run:\nALTER TABLE public.${targetTableWithRLS} ENABLE ROW LEVEL SECURITY;\nCREATE POLICY "Allow students select" ON public.${targetTableWithRLS} FOR SELECT USING (true);`
-    };
-  }
-
-  if (foundTable) {
-    return {
-      success: false,
-      error: `No student record found with Admission Number "${cleanAdm}". Please check your details.`
-    };
-  }
-
-  return {
-    success: false,
-    isSchemaMissing: true,
-    error: "Neither 'hostel_9_class_2026_27' nor 'students' table could be accessed. Please check your Supabase project permissions or run the schema in 'supabase_schema.sql'."
-  };
 };
 
 // Expose standard Header render logic
