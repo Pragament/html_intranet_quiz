@@ -24,6 +24,8 @@
     .admin-submit { width: 100%; margin-top: 1.4rem; padding: .75rem; border-radius: .65rem; background: #2855c7; color: #fff; font-weight: 700; cursor: pointer; }
     .admin-submit:hover { background: #2044a3; }
     .admin-submit:disabled { opacity: .65; cursor: wait; }
+    .admin-google { margin-top: .75rem; background: #fff; color: #244eb1; border: 1px solid #b9c7dc; }
+    .admin-google:hover { background: #eef3ff; }
     .admin-bar a:focus-visible, .admin-main :is(a, button, input):focus-visible { outline: 3px solid #2855c7; outline-offset: 3px; }
     #admin-status { width: min(100%, 28rem); margin: 0 auto 1rem; padding: .75rem 1rem; border: 1px solid #bfcee9; border-radius: .75rem; background: #eef3ff; color: #243b66; }
     #admin-status:empty { display: none; }
@@ -46,7 +48,7 @@
     <form id="admin-login" class="hidden admin-panel admin-form" aria-labelledby="admin-login-title">
       <span class="admin-icon" aria-hidden="true"><i data-lucide="shield-check"></i></span>
       <h1 id="admin-login-title">Admin login</h1>
-      <p>Sign in to review teachers? quizzes and student submissions.</p>
+      <p>Sign in to review teacher quizzes and student submissions.</p>
       <label class="admin-field">Email address
         <input name="email" type="email" required autocomplete="username" autocapitalize="none" spellcheck="false">
       </label>
@@ -54,6 +56,7 @@
         <input name="password" type="password" required autocomplete="current-password">
       </label>
       <button type="submit" class="admin-submit">Sign in</button>
+      <button id="admin-google-login" type="button" class="admin-submit admin-google">Continue with Google</button>
     </form>
     <section id="admin-records" class="hidden admin-panel" aria-labelledby="admin-heading">
       <nav class="flex flex-wrap gap-2 mb-4" aria-label="Admin views">
@@ -73,6 +76,6 @@
   <script src="public/vendor/lucide.min.js"></script>
   <script src="config.js"></script>
   <script src="js/auth.js"></script>
-  <script src="js/admin.js"></script>
+  <script src="js/admin.js?v=admin-auth-2"></script>
 </body>
 </html>

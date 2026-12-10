@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', async () => {
   window.lucide?.createIcons();
   const login = document.getElementById('admin-login');
+  const googleLogin = document.getElementById('admin-google-login');
   const signOut = document.getElementById('admin-sign-out');
   const records = document.getElementById('admin-records');
   const heading = document.getElementById('admin-heading');
@@ -85,8 +86,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function render(rows) {
-    heading.textContent = result ? result.student_name : quiz ? quiz.title : 'All teachers? quizzes';
-    if (!quiz && view === 'teachers') heading.textContent = teacher ? teacher.name + ' ? Quizzes' : 'Teachers';
+    heading.textContent = result ? result.student_name : quiz ? quiz.title : 'All quizzes';
+    if (!quiz && view === 'teachers') heading.textContent = teacher ? teacher.name + ' - Quizzes' : 'Teachers';
     back.classList.toggle('hidden', !quiz && !teacher);
     back.textContent = result ? 'Back to submissions' : quiz ? 'Back to quizzes' : 'Back to teachers';
     previous.classList.toggle('hidden', Boolean(result) || currentOffset() === 0);
@@ -231,6 +232,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     event.preventDefault();
     const button = login.querySelector('button[type="submit"]');
     button.disabled = true;
+    googleLogin.disabled = true;
     button.textContent = 'Signing in?';
     try {
       const {error} = await window.supabaseClient.auth.signInWithPassword({
@@ -238,14 +240,40 @@ document.addEventListener('DOMContentLoaded', async () => {
         password: login.elements.password.value
       });
       if (error) {
-        deny('Sign-in failed. Check your email and password.');
+        const message = {
+          invalid_credentials: 'Email or password was not accepted. If you normally sign in with Google, use Continue with Google.',
+          email_not_confirmed: 'Confirm your email address before signing in.',
+          over_request_rate_limit: 'Too many sign-in attempts. Wait a moment and try again.',
+          email_provider_disabled: 'Email sign-in is disabled for this project. Use Continue with Google.'
+        }[error.code] || 'Could not sign in. Try again in a moment.';
+        deny(message);
         return;
       }
       login.reset();
       await loadRecords();
     } finally {
       button.disabled = false;
+      googleLogin.disabled = false;
       button.textContent = 'Sign in';
+    }
+  });
+
+  googleLogin.addEventListener('click', async () => {
+    const passwordLogin = login.querySelector('button[type="submit"]');
+    googleLogin.disabled = true;
+    passwordLogin.disabled = true;
+    status.textContent = 'Opening Google sign-in?';
+    try {
+      const redirectTo = new URL('admin.html', window.location.href).href;
+      const {error} = await window.supabaseClient.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo }
+      });
+      if (error) throw error;
+    } catch {
+      deny('Could not open Google sign-in. Try again or sign in with email.');
+      googleLogin.disabled = false;
+      passwordLogin.disabled = false;
     }
   });
 
@@ -275,6 +303,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const {data, error} = await window.supabaseClient.auth.getSession();
-  if (error || !data?.session) deny('');
+  if (error || !data?.session) {
+    const url = new URL(window.location.href);
+    const authError = url.searchParams.get('error') || new URLSearchParams(url.hash.slice(1)).get('error');
+    deny(authError ? 'Google sign-in did not complete. Try again or sign in with email.' : '');
+  }
   else await loadRecords();
 });
