@@ -1,6 +1,26 @@
 // js/config-page.js
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  const adminSignInStarted = Number(sessionStorage.getItem('levelup_admin_oauth_started'));
+  if (adminSignInStarted) {
+    sessionStorage.removeItem('levelup_admin_oauth_started');
+    const elapsed = Date.now() - adminSignInStarted;
+    if (elapsed >= 0 && elapsed < 10 * 60 * 1000) {
+      try {
+        const client = await window.ensureSupabaseClient();
+        if (client) {
+          const { data, error } = await client.auth.getSession();
+          if (!error && data?.session) {
+            window.location.replace('admin.html');
+            return;
+          }
+        }
+      } catch (error) {
+        console.warn('Could not resume admin sign-in:', error);
+      }
+    }
+  }
+
   if (window.lucide) window.lucide.createIcons();
 
   const pinForm = document.getElementById('pin-form');
