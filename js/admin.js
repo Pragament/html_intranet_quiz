@@ -265,12 +265,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     status.textContent = 'Opening Google sign-in?';
     try {
       const redirectTo = new URL('admin.html', window.location.href).href;
+      sessionStorage.setItem('levelup_admin_oauth_started', String(Date.now()));
       const {error} = await window.supabaseClient.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo }
       });
       if (error) throw error;
     } catch {
+      sessionStorage.removeItem('levelup_admin_oauth_started');
       deny('Could not open Google sign-in. Try again or sign in with email.');
       googleLogin.disabled = false;
       passwordLogin.disabled = false;
@@ -303,6 +305,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const {data, error} = await window.supabaseClient.auth.getSession();
+  sessionStorage.removeItem('levelup_admin_oauth_started');
   if (error || !data?.session) {
     const url = new URL(window.location.href);
     const authError = url.searchParams.get('error') || new URLSearchParams(url.hash.slice(1)).get('error');
