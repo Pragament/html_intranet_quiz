@@ -131,7 +131,7 @@ begin
     raise exception 'Enter a duration between 1 and 180 minutes.';
   end if;
   for paper in select value from jsonb_array_elements(p_papers) loop
-    if jsonb_array_length(paper) not between 1 and 3 then raise exception 'Each paper needs one to three questions.'; end if;
+    if jsonb_array_length(paper) = 0 then raise exception 'Each paper needs at least one question.'; end if;
     select jsonb_agg(to_jsonb(q) - 'teacher_id' order by item.pos)
     into snapshot
     from jsonb_array_elements_text(paper) with ordinality item(id, pos)
