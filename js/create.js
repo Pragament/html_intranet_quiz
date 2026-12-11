@@ -33,7 +33,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const paperSelect = document.getElementById('choice-paper');
   const paperControls = document.getElementById('choice-paper-controls');
   const supportedChoiceTypes = ['MCQ', 'FIB', 'FILL IN THE BLANKS', 'SHORT ANSWER',
-    'CODE', 'CODE TYPE', 'HTML', 'CSS', 'JS', 'JAVASCRIPT', 'JAVA', 'CODESTUDIO'];
+    'CODE', 'CODE TYPE', 'HTML', 'CSS', 'JS', 'JAVASCRIPT', 'JAVA', 'CODESTUDIO', 'BLOCK CODING', 'BLOCK_CODING'];
   let choicePapers = [[], [], []];
   let standardQuestions = [];
   let activePaper = 0;
