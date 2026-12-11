@@ -29,6 +29,46 @@ document.addEventListener('DOMContentLoaded', async () => {
   const tagSelector = document.getElementById('tag-selector');
   const questionsContainer = document.getElementById('questions-container');
   const createForm = document.getElementById('create-quiz-form');
+  const choiceMode = document.getElementById('choice-set-count');
+  const paperSelect = document.getElementById('choice-paper');
+  const paperControls = document.getElementById('choice-paper-controls');
+  const supportedChoiceTypes = ['MCQ', 'FIB', 'FILL IN THE BLANKS', 'SHORT ANSWER',
+    'CODE', 'CODE TYPE', 'HTML', 'CSS', 'JS', 'JAVASCRIPT', 'JAVA', 'CODESTUDIO'];
+  let choicePapers = [[], [], []];
+  let standardQuestions = [];
+  let activePaper = 0;
+
+  function saveQuestionSelection() {
+    if (paperControls.classList.contains('hidden')) standardQuestions = selectedQuestionIds;
+    else choicePapers[activePaper] = selectedQuestionIds;
+  }
+
+  function updatePaperControls() {
+    const count = Number(choiceMode.value);
+    paperControls.classList.toggle('hidden', !count);
+    document.getElementById('standard-question-count').classList.toggle('hidden', Boolean(count));
+    quizRoundsInput.disabled = Boolean(count);
+    quizRandomizeInput.disabled = Boolean(count);
+    quizQuestionCountInput.disabled = Boolean(count);
+    activePaper = Math.min(activePaper, Math.max(0, count - 1));
+    paperSelect.replaceChildren(...choicePapers.slice(0, count).map((_, index) =>
+      new Option(`Paper ${index + 1}`, String(index))));
+    paperSelect.value = String(activePaper);
+    selectedQuestionIds = count ? choicePapers[activePaper] : standardQuestions;
+    selectedCountBadge.textContent = selectedQuestionIds.length;
+    syncQuestionCountLimit();
+    renderQuestions();
+  }
+
+  choiceMode.addEventListener('change', () => {
+    saveQuestionSelection();
+    updatePaperControls();
+  });
+  paperSelect.addEventListener('change', () => {
+    saveQuestionSelection();
+    activePaper = Number(paperSelect.value);
+    updatePaperControls();
+  });
 
   let currentStartOtp = '';
   let currentSubmitOtp = '';
@@ -102,6 +142,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Update button text
       submitQuizBtn.textContent = 'Update Quiz';
       
+      if (quizData.choice_set_count) {
+        const { data, error } = await window.supabaseClient.rpc('choice_teacher_action', {
+          p_quiz: editQuizId, p_action: 'papers'
+        });
+        if (error) throw error;
+        choicePapers = [...data.papers, ...Array.from({ length: 3 - data.papers.length }, () => [])];
+        if (quizData.offline_mode) {
+          currentStartOtp = data.start_otp;
+          currentSubmitOtp = data.submit_otp;
+          displayStartOtp.textContent = currentStartOtp;
+          displaySubmitOtp.textContent = currentSubmitOtp;
+        }
+        choiceMode.value = String(quizData.choice_set_count);
+        choiceMode.querySelector('option[value="0"]').disabled = true;
+        updatePaperControls();
+        return;
+      }
+
       // Get junction data to pre-select questions
       const { data: junctionData, error: junctionError } = await window.supabaseClient
         .from('quiz_questions')
@@ -167,13 +225,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.toggleQuestionSelect = (id) => {
     const idx = selectedQuestionIds.indexOf(id);
     if (idx === -1) {
+      if (Number(choiceMode.value) && selectedQuestionIds.length >= 3) {
+        window.showToast('Each paper can have up to three questions.', 'error');
+        return;
+      }
       selectedQuestionIds.push(id);
     } else {
       selectedQuestionIds.splice(idx, 1);
     }
     selectedCountBadge.textContent = selectedQuestionIds.length;
     syncQuestionCountLimit();
-    renderQuestions();
+    renderQuestions({ preserveScroll: true });
   };
 
   // Select/Deselect all filtered questions helper
@@ -195,7 +257,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     selectedCountBadge.textContent = selectedQuestionIds.length;
     syncQuestionCountLimit();
-    renderQuestions();
+    renderQuestions({ preserveScroll: true });
   };
 
   function getFilteredQuestions() {
@@ -204,8 +266,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Render question list
-  function renderQuestions() {
-    const filtered = getFilteredQuestions();
+  function renderQuestions({ preserveScroll = false } = {}) {
+    const filtered = getFilteredQuestions().filter(q =>
+      !Number(choiceMode.value) || supportedChoiceTypes.includes(q.type.trim().toUpperCase()));
 
     if (filtered.length === 0) {
       questionsContainer.innerHTML = `
@@ -233,14 +296,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const allFilteredSelected = filteredIds.every((id) => selectedQuestionIds.includes(id));
     
     let html = `
-      <button
+      ${Number(choiceMode.value) ? '' : `<button
         type="button"
         onclick="window.toggleAllFiltered()"
         class="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 cursor-pointer bg-blue-50 px-3 py-2 rounded-lg"
       >
         ${allFilteredSelected ? 'Deselect All Filtered' : 'Select All Filtered'}
-      </button>
-      <div class="max-h-[500px] overflow-y-auto pr-1 space-y-3">
+      </button>`}
+      <div data-question-scroll class="max-h-[500px] overflow-y-auto pr-1 space-y-3">
     `;
 
     filtered.forEach((q) => {
@@ -307,8 +370,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     html += `</div>`;
+    const scrollTop = preserveScroll
+      ? questionsContainer.querySelector('[data-question-scroll]')?.scrollTop
+      : undefined;
     questionsContainer.innerHTML = html;
     window.lucide.createIcons();
+    if (scrollTop !== undefined) {
+      questionsContainer.querySelector('[data-question-scroll]').scrollTop = scrollTop;
+    }
   }
 
   // Handle tag filter change
@@ -317,9 +386,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderQuestions();
   });
 
+  quizQuestionCountInput?.addEventListener('input', syncQuestionCountLimit);
+
   function syncQuestionCountLimit() {
     if (!quizQuestionCountInput) return;
-    quizQuestionCountInput.max = selectedQuestionIds.length || 1;
+    if (!paperControls.classList.contains('hidden')) {
+      saveQuestionSelection();
+      document.getElementById('choice-paper-counts').textContent = choicePapers
+        .slice(0, Number(choiceMode.value))
+        .map((paper, index) => `Paper ${index + 1} · ${paper.length} questions`).join('  |  ');
+      return;
+    }
+    const selectedCount = selectedQuestionIds.length;
+    quizQuestionCountInput.max = selectedCount || 1;
+    const help = document.getElementById('quiz-question-count-help');
+    const requestedCount = Number(quizQuestionCountInput.value);
+
+    if (selectedCount === 0) {
+      help.textContent = 'Select questions from the bank first.';
+    } else if (quizQuestionCountInput.validity.badInput || (quizQuestionCountInput.value &&
+        (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > selectedCount))) {
+      help.textContent = `Enter a whole number from 1 to ${selectedCount}.`;
+    } else {
+      const shownCount = requestedCount || selectedCount;
+      help.textContent = `Each student will see ${shownCount} of ${selectedCount} selected questions. Leave blank to show all.`;
+    }
   }
 
   // Submit and Create/Update Quiz
@@ -333,23 +424,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isRandom = quizRandomizeInput.checked;
     const randomizeOptions = quizRandomizeOptionsInput ? quizRandomizeOptionsInput.checked : true;
     const requestedQuestionCount = quizQuestionCountInput?.value
-      ? parseInt(quizQuestionCountInput.value, 10)
+      ? Number(quizQuestionCountInput.value)
       : selectedQuestionIds.length;
     const isOffline = quizOfflineModeInput.checked;
     const finalStartOtp = isOffline ? currentStartOtp : null;
     const finalSubmitOtp = isOffline ? currentSubmitOtp : null;
+    const paperCount = Number(choiceMode.value);
+    saveQuestionSelection();
+    const papers = choicePapers.slice(0, paperCount);
 
     if (!title) {
       window.showToast('Please enter a quiz title.', 'error');
       return;
     }
 
-    if (selectedQuestionIds.length === 0) {
+    if (paperCount && papers.some(paper => paper.length < 1 || paper.length > 3)) {
+      window.showToast('Select one to three questions in each paper.', 'error');
+      return;
+    }
+    if (!paperCount && selectedQuestionIds.length === 0) {
       window.showToast('Please select at least one question for the quiz.', 'error');
       return;
     }
 
-    if (!Number.isInteger(requestedQuestionCount) || requestedQuestionCount < 1 || requestedQuestionCount > selectedQuestionIds.length) {
+    if (!paperCount && (!Number.isInteger(requestedQuestionCount) || requestedQuestionCount < 1 || requestedQuestionCount > selectedQuestionIds.length)) {
       window.showToast('Questions to ask must be between 1 and the number of selected questions.', 'error');
       return;
     }
@@ -391,7 +489,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
 
-      if (editQuizId) {
+      if (paperCount) {
+        const { error } = await window.supabaseClient.rpc('save_choice_quiz', {
+          p_quiz: editQuizId,
+          p_settings: { title, access_code: accessCode, duration_minutes: duration,
+            randomize_options: randomizeOptions, offline_mode: isOffline,
+            start_otp: finalStartOtp, submit_otp: finalSubmitOtp },
+          p_papers: papers
+        });
+        if (error) throw error;
+        window.showToast('Choice quiz saved.', 'success');
+      } else if (editQuizId) {
         // Update existing quiz
         const updatePayload = {
           title,
@@ -527,4 +635,5 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Re-render questions to show selected state
     renderQuestions();
   }
+  syncQuestionCountLimit();
 });

@@ -147,6 +147,7 @@ window.initSupabaseFromStorage();
 
 // Auto-fetch default configuration if not yet configured in localStorage
 window.__autoInitPromise = (async function autoInitConfig() {
+  if (window.supabaseClient) return window.supabaseClient;
   if (!localStorage.getItem('SUPABASE_URL') || !localStorage.getItem('SUPABASE_ANON_KEY')) {
     if (window.DEFAULT_SUPABASE_URL && window.DEFAULT_SUPABASE_ANON_KEY) {
       window.SUPABASE_URL = window.DEFAULT_SUPABASE_URL;
@@ -698,11 +699,20 @@ window.verifyStudentCredentials = async function(admissionNumber, phoneNumber) {
     };
   }
 
+  const { data: verifiedStudent, error: verificationError } = await window.supabaseClient.rpc(
+    'choice_student_identity', { p_admission: cleanAdm, p_phone: cleanPhone }
+  );
+  if (!verificationError) {
+    return { success: true, student: { ...verifiedStudent, phone_number: cleanPhone } };
+  }
+  if (!['PGRST202', '42883'].includes(verificationError.code)) {
+    return { success: false, error: verificationError.message };
+  }
+
   const normCleanPhone = window.normalizePhoneNumber(cleanPhone);
   // Candidate tables in Supabase: user's specific table hostel_9_class_2026_27 and standard students
   const candidateTables = ['hostel_9_class_2026_27', 'students'];
   let foundTableWithRLSIssue = false;
-  let targetTableWithRLS = '';
   let foundTable = false;
 
   for (const tableName of candidateTables) {
@@ -730,7 +740,6 @@ window.verifyStudentCredentials = async function(admissionNumber, phoneNumber) {
       // If the table exists in Supabase but returns 0 rows, check if RLS is enabled without an anon policy
       if (rows.length === 0) {
         foundTableWithRLSIssue = true;
-        targetTableWithRLS = tableName;
         continue;
       }
 
@@ -811,26 +820,18 @@ window.verifyStudentCredentials = async function(admissionNumber, phoneNumber) {
     }
   }
 
-  // If table exists but RLS is blocking anon select
-  if (foundTableWithRLSIssue) {
-    return {
-      success: false,
-      isRlsIssue: true,
-      error: `Table '${targetTableWithRLS}' exists in Supabase, but Row Level Security (RLS) is blocking read access for student logins. Please click 'Add RLS policy' on '${targetTableWithRLS}' in your Supabase dashboard or run:\nALTER TABLE public.${targetTableWithRLS} ENABLE ROW LEVEL SECURITY;\nCREATE POLICY "Allow students select" ON public.${targetTableWithRLS} FOR SELECT USING (true);`
-    };
-  }
-
-  if (foundTable) {
+  if (foundTable && !foundTableWithRLSIssue) {
     return {
       success: false,
       error: `No student record found with Admission Number "${cleanAdm}". Please check your details.`
     };
   }
 
+  const projectUrl = window.SUPABASE_URL;
   return {
     success: false,
     isSchemaMissing: true,
-    error: "Neither 'hostel_9_class_2026_27' nor 'students' table could be accessed. Please check your Supabase project permissions or run the schema in 'supabase_schema.sql'."
+    error: `Student sign-in is unavailable for ${projectUrl || 'the configured Supabase project'}. Run supabase_choice_quizzes.sql in that project's SQL Editor, then reload this page.`
   };
 };
 
@@ -883,6 +884,9 @@ window.renderHeader = function(user) {
         >
           <i data-lucide="play" class="w-3.5 h-3.5 text-blue-600"></i>
           Lobby
+        </a>
+        <a href="student-history.html" class="px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50">
+          Submissions
         </a>
         <button
           id="student-logout-btn"
