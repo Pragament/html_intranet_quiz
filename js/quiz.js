@@ -185,6 +185,46 @@ document.addEventListener('DOMContentLoaded', async () => {
   let timerInterval = null;
   let submitting = false;
   let isDemoQuiz = false;
+  let choiceDeadline;
+  let choiceStorageKey;
+  let skippedQuestions = new Set();
+  const countQuestion = document.getElementById('choice-attempt-question');
+  const choiceSubmit = document.getElementById('choice-submit-early');
+
+  countQuestion?.addEventListener('change', () => {
+    const id = questions[currentIdx].id;
+    if (countQuestion.checked) skippedQuestions.delete(id);
+    else skippedQuestions.add(id);
+    try { localStorage.setItem(`${choiceStorageKey}_skipped`, JSON.stringify([...skippedQuestions])); } catch (e) {}
+  });
+  choiceSubmit?.addEventListener('click', () => {
+    if (confirm('Submit this paper with the answers marked to count?')) triggerSubmission();
+  });
+
+  async function startChoicePaper(otp) {
+    const data = await window.choiceStudentAction('start', { quiz_id: quiz.id, otp });
+    if (data.submitted) {
+      window.location.replace(`student-history.html?quiz=${encodeURIComponent(quiz.id)}`);
+      return;
+    }
+    const student = window.getStudentSession();
+    studentName = student.name;
+    document.getElementById('student-name-label').textContent = `Candidate: ${studentName} (${student.admission_number})`;
+    choiceStorageKey = `choice_attempt_${quiz.id}_${student.admission_number}`;
+    try { skippedQuestions = new Set(JSON.parse(localStorage.getItem(`${choiceStorageKey}_skipped`) || '[]')); } catch (e) {}
+    questions = data.questions;
+    choiceDeadline = performance.now() + (new Date(data.deadline) - new Date(data.server_now));
+    totalDurationSeconds = quiz.duration_minutes * 60;
+    timeLeftSeconds = Math.max(0, Math.ceil((choiceDeadline - performance.now()) / 1000));
+    loadLocalAnswers();
+    document.getElementById('choice-assigned-paper').textContent = `Paper ${data.paper} of ${quiz.choice_set_count}`;
+    document.getElementById('choice-attempt-controls').classList.remove('hidden');
+    startOtpOverlay.classList.add('hidden');
+    loaderArea.classList.add('hidden');
+    quizArea.classList.remove('hidden');
+    renderCurrentQuestion();
+    startTimer();
+  }
 
   function getDemoQuizData() {
     return {
@@ -243,6 +283,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   }
 
+  function shouldCountChoiceAnswer(qId) {
+    return !skippedQuestions.has(qId) && Boolean(String(answers[qId] || '').trim());
+  }
+
   function saveAnswerWithTimestamp(qId, content, mode) {
     if (!qId) return;
     const now = Date.now();
@@ -257,12 +301,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       answers[qId] = extractStudentFriendlyCode(content);
     }
+    if (quiz?.choice_set_count && questions[currentIdx]?.id === qId) {
+      countQuestion.checked = shouldCountChoiceAnswer(qId);
+    }
     if (mode && (mode === 'upload' || mode === 'editor')) {
       excelModes[qId] = mode;
     }
     try {
       if (quiz && studentName) {
-        localStorage.setItem(`levelup_answers_${quiz.id}_${studentName}`, JSON.stringify(answers));
+        localStorage.setItem(choiceStorageKey ? `${choiceStorageKey}_answers` : `levelup_answers_${quiz.id}_${studentName}`, JSON.stringify(answers));
         localStorage.setItem(`levelup_excel_modes_${quiz.id}_${studentName}`, JSON.stringify(excelModes));
       }
     } catch (e) {}
@@ -290,11 +337,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   function loadLocalAnswers() {
     if (quiz && studentName) {
       try {
-        const savedAns = localStorage.getItem(`levelup_answers_${quiz.id}_${studentName}`);
+        const savedAns = localStorage.getItem(choiceStorageKey ? `${choiceStorageKey}_answers` : `levelup_answers_${quiz.id}_${studentName}`);
         if (savedAns) {
           const parsed = JSON.parse(savedAns);
           for (const k in parsed) {
-            answers[k] = extractStudentFriendlyCode(parsed[k]);
+            answers[k] = choiceStorageKey ? parsed[k] : extractStudentFriendlyCode(parsed[k]);
           }
         }
         const savedModes = localStorage.getItem(`levelup_excel_modes_${quiz.id}_${studentName}`);
@@ -310,6 +357,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (rawType === 'FIB' || rawType === 'FILL IN THE BLANKS') return 'FIB';
     if (['CODE', 'CODE TYPE', 'CSS', 'JAVASCRIPT', 'JS', 'JAVA'].includes(rawType)) return 'CODE';
     if (rawType === 'HTML' || rawType.includes('HTML') || rawType.includes('CODESTUDIO')) return 'HTML';
+    if (quiz?.choice_set_count) return 'Short Answer';
     if (rawType === 'EXCEL' || rawType.includes('EXCEL') || rawType.includes('SPREADSHEET') || rawType === 'TABLE') return 'EXCEL';
 
     // Smart auto-detection fallback:
@@ -345,6 +393,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (asksForCss || (!asksForJs && /^css\b/.test(tag))) return 'css';
     if (asksForJs || /^(javascript|js)\b/.test(tag)) return 'javascript';
     return 'html';
+  }
+
+  function getQuestionStarterCode(questionText) {
+    const text = String(questionText || '');
+    const firstLineEnd = text.indexOf('\n');
+    if (firstLineEnd === -1) return '';
+    const code = text.slice(firstLineEnd + 1).replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+    return code.includes('__BLANK__') ? code : '';
   }
 
   function sendPostMessageToIframe(targetWindow, type, payload, questionId) {
@@ -537,15 +593,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   function requestEditorCode(frame, answer, status) {
     if (!frame.contentWindow) return;
     clearTimeout(pendingCodeCopy?.timeout);
+    pendingCodeCopy?.finish();
     const requestId = ++codeCopySequence;
     status.textContent = 'Getting code from the editor?';
+    let finish;
+    const completed = new Promise(resolve => { finish = resolve; });
     const timeout = setTimeout(() => {
       pendingCodeCopy = undefined;
       if (frame.isConnected) {
         status.textContent = 'The editor did not respond. Try again or paste your code below.';
       }
+      finish();
     }, 3000);
-    pendingCodeCopy = { requestId, frame, answer, status, timeout };
+    pendingCodeCopy = { requestId, frame, answer, status, timeout, completed, finish };
     frame.contentWindow.postMessage({ type: 'LEVELUP_CODE_REQUEST', requestId }, CODESTUDIO_ORIGIN);
   }
 
@@ -561,6 +621,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         pending.answer.value = data.code;
         pending.answer.dispatchEvent(new Event('input'));
         pending.status.textContent = 'Code copied to your answer.';
+        pending.finish();
       }
       return;
     }
@@ -815,6 +876,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
+      if (quizData.choice_set_count) {
+        if (!window.getStudentSession()) {
+          window.location.replace('login.html?role=student');
+          return;
+        }
+        quiz = quizData;
+        quizHeaderTitle.textContent = quiz.title;
+        quizCodeLabel.textContent = `Access Code: ${quiz.access_code}`;
+        if (quiz.offline_mode) {
+          loaderArea.classList.add('hidden');
+          startOtpOverlay.classList.remove('hidden');
+        } else {
+          await startChoicePaper();
+        }
+        return;
+      }
+
       // 1b. Check if student has already attempted this quiz
       if (studentName && studentName !== 'Candidate') {
         const { data: existingResults, error: rError } = await window.supabaseClient
@@ -920,7 +998,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (verifyStartOtpBtn) {
-    verifyStartOtpBtn.addEventListener('click', () => {
+    verifyStartOtpBtn.addEventListener('click', async () => {
+      if (quiz.choice_set_count) {
+        verifyStartOtpBtn.disabled = true;
+        try { await startChoicePaper(startOtpInput.value.trim()); }
+        catch (err) { window.showToast(err.message, 'error'); }
+        finally { verifyStartOtpBtn.disabled = false; }
+        return;
+      }
       if (startOtpInput.value.trim() === quiz.start_otp) {
         startOtpOverlay.classList.add('hidden');
         quizArea.classList.remove('hidden');
@@ -934,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (verifySubmitOtpBtn) {
     verifySubmitOtpBtn.addEventListener('click', async () => {
-      if (submitOtpInput.value.trim() === quiz.submit_otp) {
+      if (quiz.choice_set_count || submitOtpInput.value.trim() === quiz.submit_otp) {
         verifySubmitOtpBtn.disabled = true;
         verifySubmitOtpBtn.textContent = 'Uploading...';
         await performUpload();
@@ -957,7 +1042,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   function startTimer() {
     updateTimerDisplay();
     timerInterval = setInterval(() => {
-      timeLeftSeconds--;
+      timeLeftSeconds = choiceDeadline !== undefined
+        ? Math.max(0, Math.ceil((choiceDeadline - performance.now()) / 1000))
+        : timeLeftSeconds - 1;
       updateTimerDisplay();
 
       if (timeLeftSeconds <= 0) {
@@ -1009,6 +1096,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Render question card
   function renderCurrentQuestion() {
     const q = questions[currentIdx];
+    if (quiz.choice_set_count) countQuestion.checked = shouldCountChoiceAnswer(q.id);
 
     // Update Badges
     roundBadge.textContent = `Round ${currentRound} of ${quiz.rounds}`;
@@ -1133,7 +1221,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       optionsHtml = `
         ${hasWebEditor ? `<iframe
           id="quiz-code-editor"
-          src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=language-modes-1&amp;language=${language}"
+          src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=starter-preview-1&amp;language=${language}"
           title="CodeStudio IDE"
           class="block w-full rounded-xl border border-slate-300"
           style="height: clamp(420px, 75vh, 760px);"
@@ -1437,6 +1525,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       const frame = document.getElementById('quiz-code-editor');
       const answer = document.getElementById('quiz-code-answer');
       const status = document.getElementById('quiz-code-help');
+      if (frame) {
+        const starterCode = getQuestionStarterCode(q.question_text);
+        const initialCode = answer.value.trim() ? answer.value : starterCode;
+        if (initialCode) {
+          frame.addEventListener('load', () => {
+            frame.contentWindow?.postMessage({
+              type: 'LEVELUP_CODE_INIT',
+              code: initialCode,
+              livePreview: Boolean(starterCode)
+            }, CODESTUDIO_ORIGIN);
+          }, { once: true });
+        }
+      }
       document.getElementById('copy-editor-code')?.addEventListener('click', () => requestEditorCode(frame, answer, status));
       answer.addEventListener('input', () => saveAnswerWithTimestamp(q.id, answer.value, 'code'));
     }
@@ -1449,7 +1550,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         inlineInputs.forEach((inp, idx) => {
           parts[idx] = inp.value.trim();
         });
-        answers[q.id] = parts.join(', ');
+        const value = parts.some(Boolean) ? parts.join(', ') : '';
+        if (quiz.choice_set_count) saveAnswerWithTimestamp(q.id, value);
+        else answers[q.id] = parts.join(', ');
       };
       inlineInputs.forEach((inp) => {
         inp.addEventListener('input', updateInlineAnswers);
@@ -1458,7 +1561,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const textInput = document.getElementById('student-text-answer');
       if (textInput) {
         textInput.addEventListener('input', () => {
-          answers[q.id] = textInput.value.trim();
+          if (quiz.choice_set_count) saveAnswerWithTimestamp(q.id, textInput.value.trim());
+          else answers[q.id] = textInput.value.trim();
         });
       }
 
@@ -1744,7 +1848,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         inlineInputs.forEach((inp, idx) => {
           parts[idx] = inp.value.trim();
         });
-        saveAnswerWithTimestamp(q.id, parts.join(', '));
+        saveAnswerWithTimestamp(q.id, quiz.choice_set_count && !parts.some(Boolean) ? '' : parts.join(', '));
       }
     } else if (qType === 'CODE' || qType === 'HTML') {
       const answer = document.getElementById('quiz-code-answer');
@@ -1952,7 +2056,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Handle Option Clicks (MCQ only)
   window.selectOption = (letter) => {
     const q = questions[currentIdx];
-    answers[q.id] = letter;
+    if (quiz.choice_set_count) saveAnswerWithTimestamp(q.id, letter);
+    else answers[q.id] = letter;
     renderCurrentQuestion();
   };
 
@@ -1968,6 +2073,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Nav: Next Question / Submit
   nextBtn.addEventListener('click', async () => {
     if (submitting) return;
+    if (quiz.choice_set_count && pendingCodeCopy?.frame.isConnected) {
+      window.showToast('Wait until the code has been copied to your answer.', 'info');
+      return;
+    }
     saveCurrentAnswer();
 
     const isLastQuestionOfLastRound = currentIdx === questions.length - 1 && currentRound === quiz.rounds;
@@ -2225,12 +2334,25 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function triggerSubmission() {
     if (submitting) return;
     submitting = true;
+    if (quiz.choice_set_count && pendingCodeCopy?.frame.isConnected) {
+      await pendingCodeCopy.completed;
+    }
     saveCurrentAnswer();
 
     if (timerInterval) clearInterval(timerInterval);
 
     nextBtnText.textContent = 'Submitting...';
     nextBtn.disabled = true;
+    if (quiz.choice_set_count) {
+      choiceSubmit.disabled = true;
+      if (quiz.offline_mode) {
+        quizArea.classList.add('hidden');
+        submitOtpOverlay.classList.remove('hidden');
+      } else {
+        await performUpload();
+      }
+      return;
+    }
 
     // 1. Calculate score and preserve every answer for teacher review.
     const responseSnapshot = buildResponseSnapshot();
@@ -2255,6 +2377,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function performUpload() {
     try {
+      if (quiz.choice_set_count) {
+        await window.choiceStudentAction('submit', {
+          quiz_id: quiz.id,
+          otp: quiz.offline_mode ? submitOtpInput.value.trim() : undefined,
+          answers: Object.fromEntries(questions.filter(q => shouldCountChoiceAnswer(q.id))
+            .map(q => [q.id, answers[q.id] || '']))
+        });
+        try {
+          localStorage.removeItem(choiceStorageKey);
+          localStorage.removeItem(`${choiceStorageKey}_skipped`);
+          localStorage.removeItem(`${choiceStorageKey}_answers`);
+        } catch (e) {}
+        window.location.replace(`student-history.html?quiz=${encodeURIComponent(quiz.id)}`);
+        return;
+      }
       const finalScore = window.__finalScore;
       const responseSnapshot = window.__responseSnapshot;
 
@@ -2335,6 +2472,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (window.lucide) window.lucide.createIcons();
       } else {
         submitting = false;
+        if (quiz.choice_set_count) choiceSubmit.disabled = false;
         nextBtn.disabled = false;
         nextBtnText.textContent = 'Submit Quiz';
         renderCurrentQuestion();

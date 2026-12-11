@@ -5,10 +5,10 @@ const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 const quiz = fs.readFileSync(path.join(root, 'js', 'quiz.js'), 'utf8');
-const editorUrl = 'https://htmlstudio.technikh.com/quiz-embed.html?v=language-modes-1';
+const editorUrl = 'https://htmlstudio.technikh.com/quiz-embed.html?v=starter-preview-1';
 const frames = [...quiz.matchAll(/<iframe\b[^>]*>/g)].map(([frame]) => frame);
 
-assert.equal(frames.filter(frame => frame.includes('src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=language-modes-1&amp;language=')).length, 1);
+assert.equal(frames.filter(frame => frame.includes('src="${CODESTUDIO_ORIGIN}/quiz-embed.html?v=starter-preview-1&amp;language=')).length, 1);
 assert.ok(!quiz.includes('codestudio/index.html'));
 assert.ok(!fs.existsSync(path.join(root, 'codestudio', 'index.html')));
 
@@ -101,3 +101,36 @@ receiveMessage(response);
 assert.equal(answer.value, '<h1>Copied</h1>');
 assert.equal(status.textContent, 'Code copied to your answer.');
 console.log('Editor code copy passed origin, iframe, and request checks.');
+
+const getStarterCode = vm.runInNewContext(
+  sourceBetween('function getQuestionStarterCode', 'function sendPostMessageToIframe') + 'getQuestionStarterCode'
+);
+const starterCode = '<label __BLANK__>Email Address:</label>\n<input id="user-email">';
+assert.equal(getStarterCode('Replace __BLANK__ with the label attribute.\n' + starterCode), starterCode);
+assert.equal(getStarterCode('Replace __BLANK__.\r\n\r\n  const value = __BLANK__;'), '  const value = __BLANK__;');
+assert.equal(getStarterCode('Write HTML from scratch.'), '');
+assert.equal(getStarterCode('What does __BLANK__ mean?\nNo starter code here.'), '');
+const sendInit = sourceBetween("      if (frame) {", "      document.getElementById('copy-editor-code')");
+for (const [saved, expected] of [['', starterCode], ['<label for="user-email">Email</label>', '<label for="user-email">Email</label>']]) {
+  let onLoad;
+  let init;
+  const frame = {
+    addEventListener(event, handler, options) {
+      assert.equal(event, 'load');
+      assert.equal(options.once, true);
+      onLoad = handler;
+    },
+    contentWindow: { postMessage(message, origin) { init = {message, origin}; } }
+  };
+  vm.runInNewContext(sendInit, {
+    frame, q: {question_text: 'Fill the blank.\n' + starterCode, correct_option: 'private key'},
+    answer: {value: saved}, getQuestionStarterCode: getStarterCode,
+    CODESTUDIO_ORIGIN: new URL(editorUrl).origin
+  });
+  onLoad();
+  assert.equal(init.message.type, 'LEVELUP_CODE_INIT');
+  assert.equal(init.message.code, expected);
+  assert.equal(init.message.livePreview, true);
+  assert.equal(init.origin, 'https://htmlstudio.technikh.com');
+}
+console.log('Starter code loads on iframe ready and copied answers take precedence.');

@@ -147,9 +147,26 @@ Use these exact headers in the first row:
 type,question,option1,option2,option3,option4,correct_option,subject
 
 Rules:
-1. 'type' can be: MCQ, FIB, Short Answer, CODE, CSS, JavaScript, or Java.
+1. 'type' can be: MCQ, FIB, Short Answer, CODE, HTML, CSS, JavaScript, or Java. Use CODE or HTML for an HTML exercise, and the explicit language type for CSS, JavaScript, or Java.
 2. For MCQ: Fill in option1 to option4. 'correct_option' must be A, B, C, or D.
-3. For FIB, Short Answer, CODE, CSS, JavaScript, and Java: Leave option1 through option4 blank. Put the expected answer or reference solution in 'correct_option'.`;
+3. For FIB and Short Answer: Leave option1 through option4 blank and put the expected answer in 'correct_option'.
+4. For CODE, HTML, CSS, JavaScript, and Java: Make a small change to working starter code the student can already see or run. Put one short task on the first line of the 'question' field. Put only the starter code on the lines below. Include enough existing output to demonstrate the starting state, then ask for one visible addition or change and for the student to submit the complete code.
+5. Put exactly one __BLANK__ marker in the starter code as a valid comment, where the student should add the missing code. Use <!-- __BLANK__ --> for HTML, /* __BLANK__ */ for CSS, and // __BLANK__ on its own line for JavaScript or Java. Do not remove code that the starter depends on to render, run, or compile. For example, show an animal list with Cat and Dog already in it, then ask the student to add Rabbit. The starter preview should show Cat and Dog. After the change, it should show all three.
+6. For CSS, use selectors from the preview sample (#app, h1, p, or button) so the missing rule produces an observable change. For JavaScript, use the existing page or console output to show the difference. For Java, make the starter compile and produce partial output when run.
+7. Leave option1 through option4 blank for code questions. Put the full completed code only in 'correct_option'. It should be identical to the starter except for replacing the entire __BLANK__ comment with the missing code. Check that the full answer does not appear in 'question'.
+8. Keep real line breaks inside double-quoted CSV fields. Quote fields with commas, double quotes, or line breaks and escape embedded double quotes by doubling them. Do not wrap any code in Markdown fences.
+
+Example of one CSV row (generate new exercises for the requested topic):
+HTML,"Add Rabbit as a third animal and submit the complete HTML.
+<ul>
+  <li>Cat</li>
+  <li>Dog</li>
+  <!-- __BLANK__ -->
+</ul>",,,,,"<ul>
+  <li>Cat</li>
+  <li>Dog</li>
+  <li>Rabbit</li>
+</ul>",HTML`;
 
       try {
         if (typeof window.copyToClipboard === 'function') {

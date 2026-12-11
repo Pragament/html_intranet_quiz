@@ -77,6 +77,61 @@ window.SUPABASE_URL = "https://your-project-id.supabase.co";
 window.SUPABASE_ANON_KEY = "your-anon-public-key";
 ```
 
+### Admin access
+
+Run these steps in the Supabase project used by your LevelUp site.
+
+#### Install or update admin access
+
+For a new database, run [supabase_schema.sql](supabase_schema.sql) first. In **SQL Editor ? New query**, paste and run the entire [supabase_admin_access.sql](supabase_admin_access.sql) script. For an existing database, run only the admin script. You can rerun it to add the Teachers table support while keeping existing admin grants.
+
+The install script returns no rows on success. This optional check should show both function names.
+
+```sql
+select
+  to_regprocedure('public.admin_quiz_records(uuid,uuid,integer)') as quiz_records,
+  to_regprocedure('public.admin_teacher_records(uuid,integer)') as teacher_records;
+```
+
+#### Grant admin access
+
+In **Authentication ? Users**, create an email/password account or choose an existing account. Copy its **User UID**, replace `NEW_ADMIN_USER_UID` below, and run the query. Confirm that it returns the intended email.
+
+```sql
+update auth.users
+set raw_app_meta_data =
+  coalesce(raw_app_meta_data, '{}'::jsonb) || '{"quiz_admin": true}'::jsonb
+where id = 'NEW_ADMIN_USER_UID'::uuid
+returning id, email;
+```
+
+Admins may also use **Continue with Google** if the Google provider is enabled and their Google Auth account has the admin grant. In Supabase **Authentication ? URL Configuration**, add the exact admin page address (for example, `https://levelup.technikh.com/admin.html`) to **Redirect URLs**.
+
+#### List current admins
+
+```sql
+select id, email
+from auth.users
+where raw_app_meta_data -> 'quiz_admin' = 'true'::jsonb
+order by email;
+```
+
+#### Remove an old admin
+
+If you are replacing the only admin, grant the new account access and test its login first. Use the list query above to identify the old account. Replace `OLD_ADMIN_USER_UID` with that account?s ID.
+
+```sql
+update auth.users
+set raw_app_meta_data = raw_app_meta_data - 'quiz_admin'
+where id = 'OLD_ADMIN_USER_UID'::uuid
+  and raw_app_meta_data -> 'quiz_admin' = 'true'::jsonb
+returning id, email;
+```
+
+Confirm the result shows the old admin?s email. If zero rows are returned, check the UID against the current admin list. This removes admin access immediately and keeps the user account.
+
+Open the shield button on the sign-in page to use **Admin login**. Choose **Teachers** to browse quizzes by teacher or **All quizzes** to review submissions across teachers.
+
 ### 4. Run locally
 ```bash
 npx -y serve . -l 8080
@@ -112,6 +167,16 @@ During the student attempt:
 - Scoring remains stable because shuffled options keep their original answer keys internally.
 
 For existing Supabase projects, rerun the migration helpers in `supabase_schema.sql` so the `randomize_questions` and `randomize_options` columns are available.
+
+## Student Choice quizzes
+
+Run [supabase_choice_quizzes.sql](supabase_choice_quizzes.sql) in the Supabase SQL editor for the app database. It adds the choice quiz tables and moves student roster verification into a database function.
+
+In **Create Quiz**, choose **Student choice** with two or three papers. Assign one to three questions to each paper. Students sign in with their admission number and phone number and receive one paper. Filled answers count automatically. Students can uncheck individual answers or skip the entire paper.
+
+The highest answer score counts. For the automatic offline grade, submitted code must match the stored solution after trimming surrounding whitespace. Peer review awards a point when an answer gets more thumbs up than thumbs down. For each answer, a teacher mark takes priority over peer and automatic marks.
+
+The first student to start sets the exam deadline for new entrants. Students have 90 seconds after their deadline to upload, including in OTP mode. After submitting, students can immediately view and vote on anonymous answers already submitted by classmates. Students who missed the exam can enter its access code under **Submissions** after the upload window closes. Each answer shows both vote counts and its teacher solution. Teachers can grade answers and vote in **Review & Bonus**. Every like adds one bonus point and every dislike subtracts one. The student lobby shows the counts and net bonus for each quiz.
 
 ---
 
