@@ -110,7 +110,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             <!-- Badges -->
             <div class="flex flex-wrap gap-2 mb-4">
               <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border bg-blue-50 text-blue-700 border-blue-100">
-                ${quiz.rounds} ${quiz.rounds === 1 ? 'Round' : 'Rounds'}
+                ${quiz.choice_set_count ? `${quiz.choice_set_count} choice papers` : `${quiz.rounds} ${quiz.rounds === 1 ? 'Round' : 'Rounds'}`}
               </span>
               <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border bg-cyan-50 text-cyan-700 border-cyan-100">
                 ${quiz.question_count} ${quiz.question_count === 1 ? 'Question' : 'Questions'}
@@ -149,11 +149,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 Edit
               </button>
               <button
-                onclick="window.openAnalytics('${quiz.id}', '${escapeHtml(quiz.title)}')"
+                onclick="window.openAnalytics('${quiz.id}')"
                 class="flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-lg border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-xs font-semibold text-slate-600 hover:text-emerald-700 transition-all cursor-pointer"
               >
                 <i data-lucide="bar-chart-3" class="w-3 h-3"></i>
-                Analytics
+                ${quiz.choice_set_count ? 'Review & Bonus' : 'Analytics'}
               </button>
               <button
                 onclick="window.deleteQuiz('${quiz.id}')"
@@ -230,7 +230,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   // Open Analytics Modal
-  window.openAnalytics = async (quizId, quizTitle) => {
+  window.openAnalytics = async (quizId) => {
+    const quiz = quizzes.find(item => item.id === quizId);
+    if (!quiz) return;
+    const quizTitle = quiz.title;
     analyticsModal.classList.remove('hidden');
     analyticsContent.innerHTML = `
       <div class="py-8 flex flex-col justify-center items-center">
@@ -238,6 +241,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         <p class="text-slate-500 text-sm">Loading analytics...</p>
       </div>
     `;
+    if (quiz.choice_set_count) {
+      await window.openChoiceAnalytics(analyticsContent, quiz.id, quiz.title);
+      return;
+    }
     try {
       const { data, error } = await window.supabaseClient
         .from('student_results')
@@ -434,6 +441,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.viewSettings = function(quizId) {
     const quiz = quizzes.find((q) => q.id === quizId);
     if (!quiz) return;
+    if (quiz.choice_set_count) {
+      window.openAnalytics(quizId);
+      return;
+    }
 
     let html = `
       <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-2">

@@ -127,6 +127,10 @@
         </form>
       </div>
     </div>
+    <section id="lobby-bonuses" hidden class="mt-6 w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4">
+      <h2 class="font-bold text-slate-900">Likes, dislikes, and bonus points</h2>
+      <div id="lobby-bonus-list" class="mt-2 text-sm text-slate-700" aria-live="polite"></div>
+    </section>
   </main>
 
 
@@ -134,7 +138,8 @@
   <script src="public/vendor/supabase.js"></script>
   <script src="public/vendor/lucide.min.js"></script>
   <script src="config.js"></script>
-  <script src="js/auth.js"></script>
+  <script src="js/auth.js?v=student-signin-2"></script>
+  <script src="js/choice-quizzes.js?v=lobby-bonus-total-2"></script>
 
   <!-- Page Logic -->
   <script>
@@ -256,6 +261,7 @@
 
           // Successfully matched student record in Supabase
           student = window.setStudentSession(verifyRes.student);
+          window.loadLobbyBonuses();
           refreshStudentUI();
           window.renderHeader(window.currentUser);
         }
@@ -364,6 +370,7 @@
         .then(user => {
           window.renderHeader(user);
           refreshStudentUI();
+          window.loadLobbyBonuses();
         })
         .catch(err => console.warn('checkAuth error:', err));
     });
