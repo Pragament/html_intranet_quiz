@@ -168,6 +168,16 @@ During the student attempt:
 
 For existing Supabase projects, rerun the migration helpers in `supabase_schema.sql` so the `randomize_questions` and `randomize_options` columns are available.
 
+## Student Choice quizzes
+
+Run [supabase_choice_quizzes.sql](supabase_choice_quizzes.sql) in the Supabase SQL editor for the app database. It adds the choice quiz tables and moves student roster verification into a database function.
+
+In **Create Quiz**, choose **Student choice** with two or three papers. Assign one to three questions to each paper. Students sign in with their admission number and phone number and receive one paper. Filled answers count automatically. Students can uncheck individual answers or skip the entire paper.
+
+The highest answer score counts. For the automatic offline grade, submitted code must match the stored solution after trimming surrounding whitespace. Peer review awards a point when an answer gets more thumbs up than thumbs down. For each answer, a teacher mark takes priority over peer and automatic marks.
+
+The first student to start sets the exam deadline for new entrants. Students have 90 seconds after their deadline to upload, including in OTP mode. After submitting, students can immediately view and vote on anonymous answers already submitted by classmates. Students who missed the exam can enter its access code under **Submissions** after the upload window closes. Each answer shows both vote counts and its teacher solution. Teachers can grade answers and vote in **Review & Bonus**. Every like adds one bonus point and every dislike subtracts one. The student lobby shows the counts and net bonus for each quiz.
+
 ---
 
 ## 🛠️ Tech Stack
