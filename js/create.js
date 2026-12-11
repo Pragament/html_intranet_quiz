@@ -225,10 +225,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.toggleQuestionSelect = (id) => {
     const idx = selectedQuestionIds.indexOf(id);
     if (idx === -1) {
-      if (Number(choiceMode.value) && selectedQuestionIds.length >= 3) {
-        window.showToast('Each paper can have up to three questions.', 'error');
-        return;
-      }
       selectedQuestionIds.push(id);
     } else {
       selectedQuestionIds.splice(idx, 1);
@@ -438,8 +434,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    if (paperCount && papers.some(paper => paper.length < 1 || paper.length > 3)) {
-      window.showToast('Select one to three questions in each paper.', 'error');
+    if (paperCount && papers.some(paper => paper.length === 0)) {
+      window.showToast('Select at least one question for each paper.', 'error');
       return;
     }
     if (!paperCount && selectedQuestionIds.length === 0) {
