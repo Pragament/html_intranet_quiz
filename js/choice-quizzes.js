@@ -93,9 +93,7 @@
       });
     }
     if (!peerReviewAvailable) {
-      container.append(element('p', data.review_opens_at
-        ? `Peer review opens automatically at ${dateText(data.review_opens_at)}. Reopen this page then.`
-        : 'Peer review opens automatically after the exam.', 'text-sm text-slate-600'));
+      container.append(element('p', 'Peer review is available after you submit or the teacher closes the quiz.', 'text-sm text-slate-600'));
       return;
     }
     const peerHeading = element('h2', 'Other students’ answers', 'text-lg font-bold');
@@ -221,12 +219,28 @@
 
     function render(data, savedAnswerId, savedAction) {
       const controls = element('div', null, 'space-y-3 rounded-xl border border-slate-200 p-4');
+      const isClosed = Boolean(data.released_at);
+      const status = element('p', isClosed ? 'Quiz closed' : 'Quiz open', 'font-bold');
+      const feedback = element('p', '', 'text-sm text-rose-700');
+      feedback.setAttribute('role', 'status');
+      const changeState = button(isClosed ? 'Reopen quiz' : 'Close quiz', async () => {
+        const message = isClosed
+          ? 'Reopen for students who have not submitted? Previously released answers may already have been seen.'
+          : 'Close this quiz now? Students with unfinished papers will be unable to submit until it reopens.';
+        if (!confirm(message)) return;
+        changeState.disabled = true;
+        try {
+          render(await load(isClosed ? 'open' : 'close', {}));
+        } catch (error) {
+          feedback.textContent = error.message;
+          changeState.disabled = false;
+        }
+      });
+      controls.append(status, changeState, feedback);
 
       controls.append(element('p', data.released_at
         ? `Review opened ${dateText(data.released_at)}`
-        : data.review_opens_at
-          ? `Review opens automatically at ${dateText(data.review_opens_at)}`
-          : 'The first student to start sets the exam deadline. Review opens automatically after submissions close.', 'text-sm font-semibold'));
+        : 'Students can start at any time while the quiz is open. Each student gets the full quiz duration.', 'text-sm font-semibold'));
       if (data.start_otp) controls.append(element('p', `Start OTP ${data.start_otp} · Submit OTP ${data.submit_otp}`, 'text-sm font-mono'));
       controls.append(element('p', 'Each like adds 1 bonus point. Each dislike subtracts 1 point.', 'text-sm text-slate-600'));
 

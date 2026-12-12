@@ -17,10 +17,12 @@ create table if not exists public.choice_attempts (
   admission text not null,
   student_name text not null,
   paper integer not null,
-  deadline timestamptz not null,
+  deadline timestamptz,
   submitted_at timestamptz,
   unique (quiz_id, admission)
 );
+
+alter table public.choice_attempts alter column deadline drop not null;
 
 create table if not exists public.choice_answers (
   id uuid primary key default gen_random_uuid(),
@@ -188,13 +190,9 @@ left join public.choice_votes v on v.answer_id = a.id
 left join public.choice_teacher_votes t on t.answer_id = a.id
 group by a.id, t.vote;
 
-create or replace view public.choice_review_schedule as
-select quiz_id, min(deadline) as entry_deadline, max(deadline) + interval '90 seconds' as review_at
-from public.choice_attempts group by quiz_id;
-
 create or replace view public.choice_grades as
 select a.id, a.quiz_id, a.admission, a.student_name, a.paper, a.submitted_at, q.title,
-  coalesce(p.released_at, case when s.review_at <= statement_timestamp() then s.review_at end) as released_at,
+  p.released_at,
   count(c.id)::integer as attempted,
   coalesce(max(c.offline_mark), 0) as offline_grade,
   max(case when c.peer_ups + c.peer_downs > 0 then (c.peer_ups > c.peer_downs)::integer end) as peer_grade,
@@ -205,12 +203,11 @@ select a.id, a.quiz_id, a.admission, a.student_name, a.paper, a.submitted_at, q.
   coalesce(sum(c.downs), 0)::integer as dislikes
 from public.choice_attempts a join public.quizzes q on q.id = a.quiz_id
 join public.choice_papers p on p.quiz_id = a.quiz_id
-left join public.choice_review_schedule s on s.quiz_id = a.quiz_id
 left join public.choice_answer_counts c on c.attempt_id = a.id
 where a.submitted_at is not null
-group by a.id, q.title, p.released_at, s.review_at;
+group by a.id, q.title, p.released_at;
 
-revoke all on public.choice_answer_counts, public.choice_grades, public.choice_review_schedule from public, anon, authenticated;
+revoke all on public.choice_answer_counts, public.choice_grades from public, anon, authenticated;
 
 create or replace function public.choice_student_action(p_action text, p_admission text, p_phone text, p_payload jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -227,9 +224,6 @@ declare
   offline_mark integer;
   vote_value integer;
   destination uuid;
-  entry_deadline timestamptz;
-  review_at timestamptz;
-  review_opens_at timestamptz;
 begin
   if p_action = 'history' then
     return jsonb_build_object(
@@ -249,32 +243,31 @@ begin
   end if;
   select * into config from public.choice_papers where quiz_id = q.id;
   if not found then raise exception 'Choice quiz not found.'; end if;
-  -- Serialize starts so the first attempt establishes one deadline for new entrants.
-  if p_action = 'start' then
-    select * into config from public.choice_papers where quiz_id = q.id for update;
-  end if;
-  select s.entry_deadline, s.review_at into entry_deadline, review_at
-  from public.choice_review_schedule s where s.quiz_id = q.id;
-  review_opens_at := coalesce(config.released_at, review_at);
-  if review_at <= clock_timestamp() then
-    config.released_at := coalesce(config.released_at, review_at);
-  end if;
   select * into a from public.choice_attempts where quiz_id = q.id and admission = admission_key for update;
 
   if p_action = 'start' then
-    if a.submitted_at is not null or config.released_at is not null then
+    if a.submitted_at is not null then
       return jsonb_build_object('submitted', true);
+    end if;
+    if config.released_at is not null then
+      return jsonb_build_object('closed', true, 'review_available', true);
     end if;
     if q.offline_mode and config.start_otp is distinct from (p_payload->>'otp') then raise exception 'Invalid Start OTP.'; end if;
     if a.id is null then
-      if entry_deadline <= clock_timestamp() then raise exception 'The exam has ended. Peer review will open shortly.'; end if;
       insert into public.choice_attempts (quiz_id, admission, student_name, paper, deadline)
       values (q.id, admission_key, student->>'name', floor(random() * q.choice_set_count)::integer,
-        coalesce(entry_deadline, clock_timestamp() + make_interval(mins => q.duration_minutes)))
+        clock_timestamp() + make_interval(mins => q.duration_minutes))
       on conflict (quiz_id, admission) do nothing;
       select * into a from public.choice_attempts where quiz_id = q.id and admission = admission_key for update;
     end if;
     if a.submitted_at is not null then return jsonb_build_object('submitted', true); end if;
+    if a.deadline is null then
+      update public.choice_attempts set deadline = clock_timestamp() + make_interval(mins => q.duration_minutes)
+      where id = a.id returning * into a;
+    end if;
+    if clock_timestamp() >= a.deadline + interval '90 seconds' then
+      return jsonb_build_object('expired', true);
+    end if;
     return jsonb_build_object('paper', a.paper + 1, 'deadline', a.deadline, 'server_now', clock_timestamp(), 'questions',
       (select jsonb_agg(value - 'correct_option' order by pos)
         from jsonb_array_elements(config.papers->a.paper) with ordinality as questions(value, pos)));
@@ -286,6 +279,7 @@ begin
   if p_action = 'submit' then
     if a.submitted_at is not null then return jsonb_build_object('submitted', true); end if;
     if config.released_at is not null then raise exception 'This quiz is closed.'; end if;
+    if a.deadline is null then raise exception 'Rejoin the quiz from the lobby to start your timer.'; end if;
     if q.offline_mode and config.submit_otp is distinct from (p_payload->>'otp') then raise exception 'Invalid Submit OTP.'; end if;
     if clock_timestamp() >= a.deadline + interval '90 seconds' then
       raise exception 'The submission window has ended.';
@@ -328,17 +322,15 @@ begin
 
   if p_action <> 'review' then raise exception 'Unknown student action.'; end if;
   if a.submitted_at is null and config.released_at is null then
-    raise exception 'Peer review opens automatically after the exam submission window ends.';
+    raise exception 'Submit your paper or wait for the teacher to close the quiz to join peer review.';
   end if;
   return jsonb_build_object(
     'quiz_id', q.id,
     'title', q.title,
     'released_at', config.released_at,
-    'review_opens_at', review_opens_at,
     'grade', (select to_jsonb(g) - 'admission' - 'student_name' from public.choice_grades g where g.id = a.id),
     'own', coalesce((select jsonb_agg(jsonb_build_object('question', item.value->>'question_text',
-      'solution', case when c.id is not null or config.released_at is not null
-        then item.value->>'correct_option' end,
+      'solution', item.value->>'correct_option',
       'answer', c.answer, 'offline_mark', c.offline_mark, 'teacher_mark', c.teacher_mark,
       'options', case when item.value->>'type' = 'MCQ' then jsonb_build_array(
         item.value->>'option_a', item.value->>'option_b', item.value->>'option_c', item.value->>'option_d') end)
@@ -364,7 +356,6 @@ create or replace function public.choice_teacher_action(p_quiz uuid, p_action te
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   config public.choice_papers;
-  review_at timestamptz;
   reaction integer;
 begin
   perform 1 from public.quizzes where id = p_quiz and teacher_id = auth.uid() for update;
@@ -384,6 +375,15 @@ begin
         raise exception 'An attempt is still within its submission window.';
       end if;
       update public.choice_papers set released_at = coalesce(released_at, clock_timestamp()) where quiz_id = p_quiz;
+    when 'close' then
+      update public.choice_papers set released_at = clock_timestamp()
+      where quiz_id = p_quiz and released_at is null;
+    when 'open' then
+      if config.released_at is not null then
+        update public.choice_papers set released_at = null where quiz_id = p_quiz;
+        update public.choice_attempts set deadline = null
+        where quiz_id = p_quiz and submitted_at is null;
+      end if;
     when 'vote' then
       reaction := (p_payload->>'vote')::integer;
       if reaction is null or reaction not in (-1, 1) then raise exception 'Invalid vote.'; end if;
@@ -403,10 +403,8 @@ begin
   end case;
 
   select * into config from public.choice_papers where quiz_id = p_quiz;
-  select s.review_at into review_at from public.choice_review_schedule s where s.quiz_id = p_quiz;
   return jsonb_build_object(
-    'released_at', coalesce(config.released_at, case when review_at <= clock_timestamp() then review_at end),
-    'review_opens_at', coalesce(config.released_at, review_at),
+    'released_at', config.released_at,
     'start_otp', config.start_otp, 'submit_otp', config.submit_otp,
     'attempts', coalesce((select jsonb_agg((to_jsonb(g) - 'admission') || jsonb_build_object('answers', coalesce((
       select jsonb_agg(to_jsonb(c) || jsonb_build_object('question', item.value->>'question_text',

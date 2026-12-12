@@ -203,6 +203,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function startChoicePaper(otp) {
     const data = await window.choiceStudentAction('start', { quiz_id: quiz.id, otp });
+    if (data.closed || data.expired) {
+      startOtpOverlay.classList.add('hidden');
+      loaderArea.classList.remove('hidden');
+      loaderArea.innerHTML = `
+        <div class="bg-white border border-slate-200 rounded-2xl p-8 max-w-md w-full text-center">
+          <h3 class="text-lg font-bold text-slate-900 mb-2">${data.closed ? 'Quiz closed' : 'Your timer has ended'}</h3>
+          <p class="text-sm text-slate-600 mb-4">${data.closed
+            ? 'The teacher has closed this quiz. You can start when the teacher reopens it.'
+            : 'Your time to submit has ended. Contact your teacher if you still need to take the quiz.'}</p>
+          <a href="index.html" class="inline-block rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Back to lobby</a>
+          ${data.review_available ? `<a class="inline-block ml-3 font-semibold text-blue-700 underline"
+            href="student-history.html?quiz=${encodeURIComponent(quiz.id)}">View peer review</a>` : ''}
+        </div>`;
+      return;
+    }
     if (data.submitted) {
       window.location.replace(`student-history.html?quiz=${encodeURIComponent(quiz.id)}`);
       return;
