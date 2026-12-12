@@ -93,17 +93,17 @@ begin
   if coalesce(admission, '') = '' or coalesce(phone, '') = '' then
     raise exception 'Enter your admission number and phone number.';
   end if;
-  foreach roster in array array['hostel_9_class_2026_27', 'students'] loop
+  foreach roster in array array['class_7_2026_27', 'hostel_9_class_2026_27', 'students'] loop
     if to_regclass(format('public.%I', roster)) is null then continue; end if;
     execute format('select to_jsonb(r) from public.%I r where lower(btrim(to_jsonb(r)->>%L)) = $1
       and right(regexp_replace(to_jsonb(r)->>%L, ''[^0-9]'', '''', ''g''), 10) = right($2, 10) limit 1',
-      roster, case when roster = 'students' then 'admission_number' else 'ADMIN' end,
-      case when roster = 'students' then 'phone_number' else 'PH-1' end)
+      roster, case when roster = 'hostel_9_class_2026_27' then 'ADMIN' else 'admission_number' end,
+      case when roster = 'hostel_9_class_2026_27' then 'PH-1' else 'phone_number' end)
       into row_data using admission, phone;
     if row_data is not null then
       student := jsonb_build_object(
         'admission_number', coalesce(row_data->>'admission_number', row_data->>'ADMIN'),
-        'name', coalesce(row_data->>'name', row_data->>'STUDENT NAME', 'Student'),
+        'name', coalesce(row_data->>'name', row_data->>'student_name', row_data->>'STUDENT NAME', 'Student'),
         'grade_or_class', coalesce(row_data->>'grade_or_class', row_data->>'CLASS', '')
       );
       return student;
