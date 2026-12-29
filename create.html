@@ -200,26 +200,45 @@
       <!-- Question Selector (Right Column) -->
       <div class="lg:col-span-2 space-y-6">
         <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+          <div class="mb-4">
             <div>
               <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <i data-lucide="help-circle" class="w-5 h-5 text-blue-600"></i>
                 Select Questions from Bank
               </h2>
-              <p class="text-slate-500 text-xs mt-0.5">Filter questions by syllabus tag and toggle checkboxes to add to quiz.</p>
+              <p class="text-slate-500 text-xs mt-0.5">Filter by subject, chapter, topic or subtopic, then tick the questions to add to the quiz.</p>
             </div>
+          </div>
 
-            <div class="flex items-center gap-2">
-              <span class="text-slate-400">
-                <i data-lucide="tag" class="w-4 h-4"></i>
-              </span>
-              <select
-                id="tag-selector"
-                class="block w-full sm:w-48 px-3 py-1.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 text-xs bg-white"
-              >
-                <option value="all">All Syllabus Tags</option>
-              </select>
-            </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-6">
+            <select
+              id="tag-selector"
+              aria-label="Filter by subject"
+              class="block w-full px-3 py-1.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 text-xs bg-white"
+            >
+              <option value="">All Syllabus Tags</option>
+            </select>
+            <select
+              id="chapter-selector"
+              aria-label="Filter by chapter"
+              class="hidden block w-full px-3 py-1.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 text-xs bg-white"
+            >
+              <option value="">All Chapters</option>
+            </select>
+            <select
+              id="topic-selector"
+              aria-label="Filter by topic"
+              class="hidden block w-full px-3 py-1.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 text-xs bg-white"
+            >
+              <option value="">All Topics</option>
+            </select>
+            <select
+              id="subtopic-selector"
+              aria-label="Filter by subtopic"
+              class="hidden block w-full px-3 py-1.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 text-xs bg-white"
+            >
+              <option value="">All Subtopics</option>
+            </select>
           </div>
 
           <!-- Loader / List Container -->
@@ -240,6 +259,7 @@
   <script src="public/vendor/lucide.min.js"></script>
   <script src="config.js"></script>
   <script src="js/auth.js"></script>
-  <script src="js/create.js?v=choice-block-1"></script>
+  <script src="js/question-filter.js?v=subtopic-filter-1"></script>
+  <script src="js/create.js?v=subtopic-filter-1"></script>
 </body>
 </html>
