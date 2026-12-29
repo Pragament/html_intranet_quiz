@@ -497,6 +497,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>
         </div>
         ${optionLetters.length ? `<ul class="space-y-1.5">${optionLetters.map((l) => renderOption(l, item.options[l], item)).join('')}</ul>` : ''}
+        ${item.activityUrl ? `<a href="${escapeHtml(item.activityUrl)}" target="_blank" rel="noopener noreferrer" data-activity-link class="inline-flex items-center gap-1.5 mt-3 text-xs font-semibold text-blue-600 hover:text-blue-700"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Practise with an activity</a>` : ''}
       </article>
     `;
   }

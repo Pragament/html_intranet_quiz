@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     console.warn('Questions auth check notice:', e);
   }
 
+  const MISSING_ACTIVITY_COLUMN = 'This database does not have the activity link column yet. Ask the admin to run supabase_question_activity.sql, or leave the activity link out.';
   let questions = [];
   const initialTagFilter = new URLSearchParams(window.location.search).get('tag');
   let selectedTagFilter = initialTagFilter || 'all';
@@ -357,7 +358,10 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
 
           ${optionsHtml}
 
-          ${correctAnswerHtml}
+          <div class="flex flex-wrap items-center gap-3">
+            ${correctAnswerHtml}
+            ${activityLinkHtml(q)}
+          </div>
         </div>
       `;
     });
@@ -392,6 +396,13 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       return;
     }
 
+    const activityText = document.getElementById('activity-url').value.trim();
+    const activityUrl = window.QuestionImport.activityUrl(activityText);
+    if (activityText && !activityUrl) {
+      window.showToast('The activity link must be a full https:// link.', 'error');
+      return;
+    }
+
     let insertPayload = {
       teacher_id: user.id,
       type: qType,
@@ -403,6 +414,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       option_d: null,
       correct_option: '',
     };
+    if (activityUrl) insertPayload.activity_url = activityUrl;
 
     if (qType === 'MCQ') {
       const optionA = document.getElementById('option-a').value.trim();
@@ -443,7 +455,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       fetchQuestions();
     } catch (err) {
       console.error('Error saving question:', err);
-      window.showToast(err.message || 'Failed to add question', 'error');
+      window.showToast(window.QuestionImport.missingActivityColumn(err) ? MISSING_ACTIVITY_COLUMN : (err.message || 'Failed to add question'), 'error');
     } finally {
       submitQuestionBtn.disabled = false;
       submitQuestionBtn.textContent = 'Save Question';
@@ -498,6 +510,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
     // Optional Chapter / Topic / Subtopic columns (js/question-import.js). Old CSVs have none: those rows
     // import exactly as before.
     const tagsByRow = window.QuestionImport.tagFields(dataRows);
+    const activityByRow = window.QuestionImport.activityFields(dataRows);
 
     const recordsToInsert = dataRows.map((row, rowIndex) => {
       const qType = normalizeQuestionType(row.type);
@@ -513,7 +526,8 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
         option_d: (row.option4 || '').trim(),
         correct_option: (row.correct_option || row['correct_option '] || '').trim(),
         syllabus_tag: (row.subject || row.syllabus_tag || 'General').trim(),
-        ...tags
+        ...tags,
+        ...activityByRow[rowIndex]
       };
     });
 
@@ -526,6 +540,9 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       }
       if (!rec.correct_option) {
         errors.push(`Row ${rowNum}: Missing correct_option.`);
+      }
+      if (String(dataRows[idx].activity_url || '').trim() && !rec.activity_url) {
+        errors.push(`Row ${rowNum}: activity_url must be a full https:// link.`);
       }
       if (rec.type === 'MCQ') {
         const co = rec.correct_option.toUpperCase();
@@ -559,7 +576,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       fetchQuestions();
     } catch (err) {
       console.error('Error bulk importing questions:', err);
-      const message = window.QuestionImport.missingTagColumns(err)
+      const message = window.QuestionImport.missingActivityColumn(err) ? MISSING_ACTIVITY_COLUMN : window.QuestionImport.missingTagColumns(err)
         ? 'This database does not have the Chapter / Topic / Subtopic columns yet. Ask the admin to run supabase_question_tags.sql (or the school\'s migration 012), or remove those three columns from the CSV.'
         : (err.message || 'Failed to import CSV questions.');
       alert(message);
@@ -760,6 +777,13 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
         ${chips.map(chip => `<span class="min-w-0 text-[11px] leading-snug font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-md px-2 py-0.5 break-words" style="max-width: 100%" data-tag="${chip.name}" title="${chip.label}">${escapeHtml(chip.value)}</span>`).join('')}
       </div>
     `;
+  }
+
+  // Link to the question's activity, when it has one.
+  function activityLinkHtml(q) {
+    const url = window.QuestionImport.activityUrl(q.activity_url);
+    if (!url) return '';
+    return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-activity-link class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Open activity</a>`;
   }
 
   // Helper function to escape HTML

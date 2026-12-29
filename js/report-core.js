@@ -41,6 +41,13 @@
     return String(question?.[name] ?? entry?.[name] ?? '').trim();
   }
 
+  // Optional activity link: https addresses only, '' otherwise.
+  function activityUrlOf(question) {
+    const text = String(question?.activity_url ?? '').trim();
+    if (!/^https:\/\/\S+$/i.test(text)) return '';
+    try { return new URL(text).href; } catch { return ''; }
+  }
+
   // Chips shown above a question: whichever of Subject / Chapter / Topic / Subtopic the question has.
   function tagsOf(item) {
     return [
@@ -106,6 +113,7 @@
         chapter: tagOf(question, entry, 'chapter'),
         topic: tagOf(question, entry, 'topic'),
         subtopic: tagOf(question, entry, 'subtopic'),
+        activityUrl: activityUrlOf(question),
         text: String(question.question_text || entry.question_text || ''),
         options: optionsOf(question),
         yourAnswer,
