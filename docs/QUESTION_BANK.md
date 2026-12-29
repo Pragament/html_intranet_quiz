@@ -25,6 +25,7 @@ Supported normalization includes MCQ, FIB, Short Answer, CODE, HTML, CSS, JavaSc
 | `option1` … `option4` | `option_a` … `option_d` | Empty strings when omitted |
 | `correct_option` | `correct_option` | Required; MCQ must be A, B, C, or D |
 | `subject` or `syllabus_tag` | `syllabus_tag` | Defaults to General |
+| `activity_url` | `activity_url` | Optional https link to an activity on the same subtopic. Needs `supabase_question_activity.sql` |
 
 Rows without question text or a correct answer are filtered out before validation. CSV validation checks MCQ answer letters but does not enforce four nonempty MCQ options; manual entry does enforce all four options. Imports insert new rows rather than updating or deduplicating existing questions.
 

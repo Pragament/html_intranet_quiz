@@ -1,5 +1,6 @@
 // js/question-import.js
-// Optional finer question tags (Chapter / Topic / Subtopic) for the CSV importer and the question list.
+// Optional finer question tags (Chapter / Topic / Subtopic) and the optional activity link, for the CSV importer and
+// the question list.
 // The subject stays in syllabus_tag. No DOM and no Supabase here, so Node tests can load it.
 (function (root) {
   const QUESTION_TAGS = ['chapter', 'topic', 'subtopic'];
@@ -31,7 +32,25 @@
     return /PGRST204|column/i.test(text) && QUESTION_TAGS.some((name) => new RegExp(`'${name}'|"${name}"|\\b${name}\\b`).test(err?.message || ''));
   }
 
-  const api = { QUESTION_TAGS, tagValue, tagFields, tagChips, missingTagColumns };
+  // The activity link as a clean https address, or null for anything else (blank, http, javascript:, plain text).
+  function activityUrl(value) {
+    const text = String(value ?? '').trim();
+    if (!/^https:\/\/\S+$/i.test(text)) return null;
+    try { return new URL(text).href; } catch { return null; }
+  }
+
+  // Like tagFields: the insert names activity_url only when some row fills it.
+  function activityFields(rows) {
+    const any = (rows || []).some((row) => tagValue(row, 'activity_url') !== null);
+    return (rows || []).map((row) => (any ? { activity_url: activityUrl(row.activity_url) } : {}));
+  }
+
+  // PostgREST error when the database has no activity_url column (supabase_question_activity.sql not run).
+  function missingActivityColumn(err) {
+    return /PGRST204|column/i.test(`${err?.code || ''} ${err?.message || ''}`) && /\bactivity_url\b/.test(err?.message || '');
+  }
+
+  const api = { QUESTION_TAGS, tagValue, tagFields, tagChips, missingTagColumns, activityUrl, activityFields, missingActivityColumn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.QuestionImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);
