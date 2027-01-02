@@ -281,7 +281,8 @@ The Question Bank stores your reusable question repository, categorized by sylla
 ### Step 2: Offline Mode Verification (Start OTP)
 - If the quiz has **Offline Mode** enabled:
   - An OTP prompt appears asking for the **Start OTP**.
-  - Once the teacher writes the Start OTP on the whiteboard, the student enters it and clicks **Verify & Begin**.
+  - Wait for **Ready for offline** in that window. Only then may the Wi-Fi be turned off.
+  - Once the teacher writes the Start OTP on the whiteboard, the student enters it and clicks **Verify & Start**. This works without internet, and the time starts now.
 
 ---
 
@@ -303,6 +304,7 @@ The Question Bank stores your reusable question repository, categorized by sylla
 2. A confirmation modal summarizes answered vs. unanswered questions.
 3. **Offline Mode Submit OTP**:
    - If offline mode was activated, students reconnect to the Wi-Fi/network and enter the **Submit OTP** announced by the teacher.
+   - The answers are locked when the student finishes or when the time ends. They can be uploaded later, even on another day.
 4. Click **Confirm & Submit**. Answers are securely uploaded to Supabase.
 
 ---
@@ -323,11 +325,30 @@ The Offline Mode is designed for exam environments where internet access must be
 | Phase | Who | Action | Network State |
 |---|---|---|---|
 | **1. Preparation** | Teacher | Creates quiz with **Offline Mode** enabled. Views Start OTP & Submit OTP in dashboard settings. | Wi-Fi / LAN **ON** |
-| **2. Lobby Join** | Student | Enters Name & Access Code, clicks **Start Quiz** to pre-cache questions in browser memory. | Wi-Fi / LAN **ON** |
-| **3. Lock Network** | Teacher | Turns off the classroom Wi-Fi router or disconnects cables. Writes **Start OTP** on the whiteboard. | Wi-Fi / Internet **OFF** |
-| **4. Quiz Session** | Student | Enters **Start OTP**. Quiz unlocks. Answers are stored in browser localStorage. | Wi-Fi / Internet **OFF** |
+| **2. Lobby Join** | Student | Signs in, enters the Access Code and waits for **Ready for offline**. The questions (without answers) and the page are now saved on this PC. | Wi-Fi / LAN **ON** |
+| **3. Lock Network** | Teacher | Checks that every PC shows **Ready for offline**. Turns off the classroom Wi-Fi router or disconnects cables. Writes **Start OTP** on the whiteboard. | Wi-Fi / Internet **OFF** |
+| **4. Quiz Session** | Student | Enters **Start OTP**. The PC checks it and starts the time. Every answer is saved on this PC (**✓ Saved on this PC**). | Wi-Fi / Internet **OFF** |
 | **5. Quiz Conclusion**| Teacher | Announces time is up, turns Wi-Fi / router back ON. Writes **Submit OTP** on the whiteboard. | Wi-Fi / LAN **ON** |
-| **6. Upload Results**| Student | Enters **Submit OTP** and clicks Submit. Results upload to Supabase and lock against editing. | Wi-Fi / LAN **ON** |
+| **6. Upload Results**| Student | Enters **Submit OTP** and clicks **Verify & Upload**. The server checks the OTP and marks the answers. | Wi-Fi / LAN **ON** |
+
+### What students can rely on
+- **Reload or closed browser**: open the same address again, or pick the quiz under **Offline quizzes on this PC** on the start page. The answers are still there. The time keeps running while the browser is closed.
+- **Time is up**: the answers are locked and cannot be changed any more, also when the time ended while the browser was closed.
+- **Late upload**: the answers stay on the PC until they are uploaded. An upload hours or days later is accepted.
+- **Shared PC**: each student has their own saved quiz. Only the student who wrote the answers can upload them; the page asks for that student to sign in.
+- **Code, HTML, Excel and block questions**: offline, these show a plain text box with a short note, because the editors need the internet.
+
+### What teachers see
+- **Reports**, **Analytics** and the choice quiz page show a small line under the date, for example *Offline · 02/01 10:00–10:30 · uploaded 11:05 (35 min late)*. The first two times come from the student's PC, the upload time from the server.
+- *the PC's times are not known* means that the clock of that PC was clearly wrong. The answers are saved all the same.
+- A late upload is only marked, never refused. What to do about it is the teacher's decision.
+- A **choice quiz** that was closed must be opened again before a late upload. Its papers cannot be edited after a student has joined.
+
+### Good to know
+- Use **Chrome or Edge**, in a normal window (not Incognito), and do not clear the browsing data before the upload.
+- It is a classroom gate, not strong security. The Start OTP is saved only as a salted hash, and the answer key and the Submit OTP are never on the PC. But somebody with technical knowledge could find a short Start OTP or change the PC's clock, so a teacher should be in the room.
+- The database needs migration `020_levelup_offline.sql` of the SSO backend. Without it the page says so, and the quiz works as before: the Start OTP needs the internet.
+- Quizzes without Offline Mode are not changed. They keep their deadline with 90 seconds' grace, and nothing is saved for offline use.
 
 ---
 
