@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let questions = [];
   let selectedQuestionIds = [];
-  let selectedTagFilter = 'all';
+  let selectedTags = { syllabus_tag: '', chapter: '', topic: '', subtopic: '' };
   const urlParams = new URLSearchParams(window.location.search);
   const editQuizId = urlParams.get('edit');
   let originalQuizData = null;
@@ -26,7 +26,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const generateCodeBtn = document.getElementById('generate-code-btn');
   const selectedCountBadge = document.getElementById('selected-count-badge');
   const submitQuizBtn = document.getElementById('submit-quiz-btn');
-  const tagSelector = document.getElementById('tag-selector');
+  const tagSelectors = {
+    syllabus_tag: document.getElementById('tag-selector'),
+    chapter: document.getElementById('chapter-selector'),
+    topic: document.getElementById('topic-selector'),
+    subtopic: document.getElementById('subtopic-selector'),
+  };
+  const ALL_LABELS = { syllabus_tag: 'All Syllabus Tags', chapter: 'All Chapters', topic: 'All Topics', subtopic: 'All Subtopics' };
   const questionsContainer = document.getElementById('questions-container');
   const createForm = document.getElementById('create-quiz-form');
   const choiceMode = document.getElementById('choice-set-count');
@@ -204,20 +210,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Populate unique tags in filter dropdown
+  // Fill the subject, chapter, topic and subtopic dropdowns. Each one offers only what the ones before it leave.
   function updateTagDropdown() {
-    const tags = new Set();
-    questions.forEach((q) => {
-      if (q.syllabus_tag) tags.add(q.syllabus_tag);
-    });
-
-    const sortedTags = Array.from(tags).sort();
-    tagSelector.innerHTML = '<option value="all">All Syllabus Tags</option>';
-    sortedTags.forEach((tag) => {
-      const option = document.createElement('option');
-      option.value = tag;
-      option.textContent = tag;
-      tagSelector.appendChild(option);
+    selectedTags = window.QuestionFilter.keepValid(questions, selectedTags);
+    window.QuestionFilter.LEVELS.forEach((level) => {
+      const select = tagSelectors[level];
+      const values = window.QuestionFilter.optionsFor(questions, selectedTags, level);
+      select.replaceChildren(new Option(ALL_LABELS[level], ''), ...values.map((value) => new Option(value, value)));
+      select.value = selectedTags[level];
+      // Questions saved with a subject only have nothing to offer here.
+      if (level !== 'syllabus_tag') select.classList.toggle('hidden', values.length === 0);
     });
   }
 
@@ -257,12 +259,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   function getFilteredQuestions() {
-    if (selectedTagFilter === 'all') return questions;
-    return questions.filter((q) => q.syllabus_tag === selectedTagFilter);
+    return questions.filter((q) => window.QuestionFilter.matches(q, selectedTags));
   }
 
   // Render question list
   function renderQuestions({ preserveScroll = false } = {}) {
+    const activeTags = window.QuestionFilter.LEVELS.map((level) => selectedTags[level]).filter(Boolean);
     const filtered = getFilteredQuestions().filter(q =>
       !Number(choiceMode.value) || supportedChoiceTypes.includes(q.type.trim().toUpperCase()));
 
@@ -272,8 +274,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           <i data-lucide="alert-circle" class="w-10 h-10 text-slate-400 mx-auto mb-2"></i>
           <h3 class="text-sm font-semibold text-slate-700">No questions available</h3>
           <p class="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            ${selectedTagFilter !== 'all'
-              ? `No questions registered under the tag "${selectedTagFilter}".`
+            ${activeTags.length
+              ? `No questions registered under "${escapeHtml(activeTags.join(' > '))}".`
               : 'You do not have any questions registered in the global bank yet.'}
           </p>
           <a
@@ -297,7 +299,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         onclick="window.toggleAllFiltered()"
         class="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 cursor-pointer bg-blue-50 px-3 py-2 rounded-lg"
       >
-        ${allFilteredSelected ? 'Deselect All Filtered' : 'Select All Filtered'}
+        ${allFilteredSelected ? 'Deselect All Filtered' : 'Select All Filtered'} (${filtered.length})
       </button>`}
       <div data-question-scroll class="max-h-[500px] overflow-y-auto pr-1 space-y-3">
     `;
@@ -358,6 +360,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ${q.type || 'MCQ'}
               </span>
             </div>
+            ${tagPathHtml(q)}
             <p class="text-slate-900 text-sm font-semibold pr-2 formatted-content">${formatQuestionText(q.question_text)}</p>
             ${contentHtml}
           </div>
@@ -376,10 +379,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Handle tag filter change
-  tagSelector.addEventListener('change', () => {
-    selectedTagFilter = tagSelector.value;
-    renderQuestions();
+  // Chapter > Topic > Subtopic of a question (only the ones it has).
+  function tagPathHtml(q) {
+    const path = ['chapter', 'topic', 'subtopic'].map((level) => window.QuestionFilter.valueOf(q, level)).filter(Boolean);
+    return path.length ? `<p class="text-xs text-slate-500 mb-1 break-words" data-question-tags>${escapeHtml(path.join(' > '))}</p>` : '';
+  }
+
+  // Handle subject, chapter, topic and subtopic filter changes
+  window.QuestionFilter.LEVELS.forEach((level) => {
+    tagSelectors[level].addEventListener('change', () => {
+      selectedTags[level] = tagSelectors[level].value;
+      updateTagDropdown();
+      renderQuestions();
+    });
   });
 
   quizQuestionCountInput?.addEventListener('input', syncQuestionCountLimit);

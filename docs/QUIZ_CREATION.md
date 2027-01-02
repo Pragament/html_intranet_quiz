@@ -4,7 +4,7 @@ This document describes the repository implementation. See [question bank](QUEST
 
 ## Teacher workflow
 
-`create.html` and `js/create.js` support creating and editing quizzes after teacher authentication. The page loads the teacher's questions, provides filters and selection controls, and collects a title, duration, access code, randomization settings, and optional offline OTP settings.
+`create.html` and `js/create.js` support creating and editing quizzes after teacher authentication. The page loads the teacher's questions, filters them by subject, chapter, topic and subtopic (`js/question-filter.js`), provides selection controls, and collects a title, duration, access code, randomization settings, and optional offline OTP settings.
 
 Two modes use different persistence models:
 
