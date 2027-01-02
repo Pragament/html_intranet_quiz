@@ -591,6 +591,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           </td>
           <td class="px-6 py-4 text-slate-500 text-xs font-medium whitespace-nowrap">
             ${formatDate(result.completed_at)}
+            ${window.offlineUploadNote?.(result) ? `<div data-offline-note class="text-xs text-slate-400 font-normal" style="white-space: normal; max-width: 13rem">${escapeHtml(window.offlineUploadNote(result))}</div>` : ''}
           </td>
           <td class="px-6 py-4">
             ${(() => {
@@ -860,6 +861,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           </td>
           <td class="px-4 py-3 text-slate-500 text-xs font-medium whitespace-nowrap">
             ${formatDate(result.completed_at)}
+            ${window.offlineUploadNote?.(result) ? `<div data-offline-note class="text-xs text-slate-400 font-normal" style="white-space: normal; max-width: 13rem">${escapeHtml(window.offlineUploadNote(result))}</div>` : ''}
           </td>
         </tr>
       `;

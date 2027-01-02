@@ -867,6 +867,19 @@ window.addEventListener('levelup-student-change', window.renderStudentSignIns);
 // Kept for older callers.
 window.clearStudentSession = function() { return window.studentSignOut(); };
 
+// For teachers, under the date of a result: when an offline quiz was finished on the PC and when it was uploaded.
+// Empty for every other result, and for a school whose database does not have these columns (migration 020).
+window.offlineUploadNote = function(row) {
+  if (!row || !row.uploaded_at) return '';
+  const day = (value) => new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' });
+  const time = (value) => new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (!row.started_at || !row.finished_at) return `Offline · uploaded ${day(row.uploaded_at)} ${time(row.uploaded_at)} · the PC's times are not known`;
+  const minutes = Number(row.late_minutes) || 0;
+  const late = minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`;
+  const uploaded = (day(row.uploaded_at) === day(row.finished_at) ? '' : `${day(row.uploaded_at)} `) + time(row.uploaded_at);
+  return `Offline · ${day(row.started_at)} ${time(row.started_at)}–${time(row.finished_at)} · uploaded ${uploaded}${minutes ? ` (${late} late)` : ''}`;
+};
+
 // Expose standard Header render logic
 window.renderHeader = function(user) {
   window.currentUser = user;

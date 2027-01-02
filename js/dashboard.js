@@ -294,7 +294,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                   ${result.score}/${maximum} (${scorePercent}%)
                 </span>
               </td>
-              <td class="px-4 py-3 text-slate-600">${formattedDate}</td>
+              <td class="px-4 py-3 text-slate-600">${formattedDate}${window.offlineUploadNote?.(result) ? `<div data-offline-note class="text-xs text-slate-400 font-normal" style="white-space: normal; max-width: 13rem">${escapeHtml(window.offlineUploadNote(result))}</div>` : ''}</td>
             </tr>
           `;
         });
