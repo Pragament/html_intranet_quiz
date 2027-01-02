@@ -81,6 +81,21 @@ create table if not exists public.choice_teacher_votes (
 
 `choice_answer_counts` aggregates peer/teacher reactions. `choice_grades` calculates attempted count and binary grades. Each answer uses teacher mark first, then a peer-majority mark if peer votes exist, then automatic `offline_mark`. The attempt grade is the maximum of these effective answer marks, not a sum or percentage. Peer ties produce 0. Bonus is the sum of upvotes minus downvotes, with teacher reactions included. Teacher reactions and teacher marks are separate operations.
 
+## Offline mode (migration 020)
+
+Applies to regular and choice quizzes with offline mode on. All other quizzes use the calls above, unchanged.
+
+1. `prepare` picks the questions (or the paper) once per student, like `start`, but starts no time. It returns the questions without `correct_option`, the duration, the server time, a random `start_salt` and `start_hash` = hex of `sha256(start_salt + ':' + start OTP)`. It never returns an OTP or an answer.
+2. The page saves this in IndexedDB (`levelup-offline`) and its own files in Cache Storage through [`sw.js`](../sw.js). It shows "Ready for offline" only after both were read back. The service worker is registered only here, and handles only this site's quiz page, start page and their `.js`/`.css` files.
+3. The PC checks the start OTP against the hash and starts the time. The time used is the larger of the PC's stopwatch and its clock, so setting the clock back gains nothing. Answers, skips and attached files are saved as they change.
+4. When the student finishes or the time ends, the answers are locked.
+5. `submit` with `started_at` and `finished_at` is an offline submit. The server checks the submit OTP and marks as usual, but has no deadline. It saves `started_at`, `finished_at`, `uploaded_at` and `late_minutes` (empty up to 90 seconds after the duration) on `student_results` or `choice_attempts`. Impossible PC times are stored empty; the answers are still saved.
+6. A repeated submit stores nothing new and returns the saved marks, with `same_answers` telling whether the saved answers are the same. The page removes the quiz from the PC only after a confirmed upload. If other answers of this student were saved first (from another PC), the page says so and keeps the unused answers for a week.
+
+Teachers read the times of regular quizzes from `student_results` under the existing RLS, and of choice quizzes through `choice_offline_times(p_quiz)`, which answers only the owner. The pages also work on a database without these columns.
+
+If the server does not know `prepare` (no migration 020), the page says that offline use is not available and continues with `open` and `start`.
+
 ## Identity schema
 
 Students are the Ledger's `public.students` (`school_id`, `id`, `admission_number`, `phone_e164`, `name`, `status`, class/section). The quiz repo's own `students` table/view and the `class_7_2026_27` / hostel rosters are not used with SSO; migration 005 does not create them. `student_results`, `student_responses` and `choice_attempts` carry `school_id` and `student_id` (references `public.students(id)`), named so later activities can join on them.
@@ -97,6 +112,7 @@ Students are the Ledger's `public.students` (`school_id`, `id`, `admission_numbe
 
 - [Student authentication/session helpers](../js/auth.js), [login](../js/login.js)
 - [Quiz UI and submission logic](../js/quiz.js), [choice review helpers](../js/choice-quizzes.js)
+- [Offline storage, time and upload](../js/quiz-offline.js), [service worker](../sw.js)
 - [Result UI logic](../js/result.js), [history page](../student-history.html)
 - [Base schema](../supabase_schema.sql), [choice schema, RPCs, and grade views](../supabase_choice_quizzes.sql)
-- SSO side: `sql/005_levelup_quiz.sql` in [expressjs_api_erp_supabase](https://github.com/Pragament/expressjs_api_erp_supabase)
+- SSO side: `sql/005_levelup_quiz.sql` and `sql/020_levelup_offline.sql` in [expressjs_api_erp_supabase](https://github.com/Pragament/expressjs_api_erp_supabase)

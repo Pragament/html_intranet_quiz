@@ -253,6 +253,8 @@
         const section = element('details', null, 'my-2 rounded-xl border border-slate-200 p-3');
         section.append(element('summary', `${attempt.student_name} · Paper ${attempt.paper + 1} · ${attempt.attempted} attempted`, 'cursor-pointer font-semibold'),
           element('p', gradeLine(attempt), 'my-3 text-sm'));
+        const note = window.offlineUploadNote?.(offlineTimes.get(attempt.id));
+        if (note) section.append(element('p', note, 'text-xs text-slate-500'));
         if (!attempt.answers.length) section.append(element('p', 'All questions skipped.', 'text-sm text-slate-600'));
         for (const response of attempt.answers) {
           const card = reviewCard(response, true);
@@ -295,7 +297,19 @@
       }
     }
 
-    try { render(await load('load', {})); }
+    // When offline papers were finished and uploaded. A school without migration 020 has no such times.
+    let offlineTimes = new Map();
+    async function loadOfflineTimes() {
+      const client = await window.ensureSupabaseClient();
+      const { data, error } = await client.rpc('choice_offline_times', { p_quiz: quizId });
+      if (!error && Array.isArray(data)) offlineTimes = new Map(data.map(row => [row.attempt_id, row]));
+    }
+
+    try {
+      const data = await load('load', {});
+      if (data.start_otp) await loadOfflineTimes().catch(() => {});
+      render(data);
+    }
     catch (error) { container.replaceChildren(element('p', error.message, 'text-sm text-rose-700')); }
   };
 })();
