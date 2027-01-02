@@ -134,6 +134,7 @@ window.loadTableDataToEditor = function(btn) {
 };
 
 // js/quiz.js
+const QUIZ_OFFLINE_MODULE = new URL('quiz-offline.js', document.currentScript ? document.currentScript.src : location.href).href;
 document.addEventListener('DOMContentLoaded', async () => {
   // Parse URL query code
   const urlParams = new URLSearchParams(window.location.search);
@@ -182,6 +183,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   let choiceDeadline;
   let choiceStorageKey;
   let skippedQuestions = new Set();
+  let offlineTools = null; // js/quiz-offline.js, loaded only for offline quizzes
+  let offline = null; // the quiz saved on this PC: { record, used, save, locked }; null for every other quiz
   const countQuestion = document.getElementById('choice-attempt-question');
   const choiceSubmit = document.getElementById('choice-submit-early');
 
@@ -189,6 +192,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const id = questions[currentIdx].id;
     if (countQuestion.checked) skippedQuestions.delete(id);
     else skippedQuestions.add(id);
+    if (offline) { keepOffline(); return; }
     try { localStorage.setItem(`${choiceStorageKey}_skipped`, JSON.stringify([...skippedQuestions])); } catch (e) {}
   });
   choiceSubmit?.addEventListener('click', () => {
@@ -372,7 +376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function saveAnswerWithTimestamp(qId, content, mode) {
-    if (!qId) return;
+    if (!qId || offline?.locked) return;
     const now = Date.now();
     const prevTs = editorSavedTimestamps[qId] || 0;
     if (now < prevTs) {
@@ -391,6 +395,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (mode && (mode === 'upload' || mode === 'editor')) {
       excelModes[qId] = mode;
     }
+    if (offline) { keepOffline(); return; }
     try {
       if (quiz && studentName) {
         localStorage.setItem(choiceStorageKey ? `${choiceStorageKey}_answers` : `levelup_answers_${quiz.id}_${studentName}`, JSON.stringify(answers));
@@ -771,6 +776,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   function saveAttachmentsToSession() {
+    if (offline) return keepOfflineFiles();
     if (quiz && studentName) {
       try {
         sessionStorage.setItem(`quiz_attachments_${quiz.id}_${studentName}`, JSON.stringify(questionAttachments));
@@ -953,6 +959,304 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderCurrentQuestion();
   }
 
+  // ---------- Offline mode: the quiz is saved on this PC, and the Start OTP and the time are checked here ----------
+  let savedCopy = null; // not started yet; used if the internet fails while the newest questions are fetched
+  const SAFE = 'Your answers are safe on this PC.';
+  const signInLink = `login.html?role=student&redirect=${encodeURIComponent(`quiz.html?code=${code}`)}`;
+
+  function offlineCard(title, text, ...buttons) {
+    startOtpOverlay.classList.add('hidden');
+    submitOtpOverlay.classList.add('hidden');
+    quizArea.classList.add('hidden');
+    loaderArea.classList.remove('hidden');
+    const card = document.createElement('div');
+    card.className = 'bg-white border border-slate-200 rounded-2xl p-8 max-w-md w-full text-center';
+    card.innerHTML = '<h3 class="text-lg font-bold text-slate-900 mb-2"></h3><p class="text-sm text-slate-600 mb-4" role="status"></p>';
+    card.querySelector('h3').textContent = title;
+    card.querySelector('p').textContent = text;
+    for (const [label, run] of buttons) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl transition cursor-pointer mb-3';
+      button.textContent = label;
+      button.addEventListener('click', run);
+      card.append(button);
+    }
+    loaderArea.replaceChildren(card);
+  }
+
+  // The text of an OTP window, and a line under it with the state.
+  function overlayText(overlay, text) {
+    if (text) overlay.querySelector('p').textContent = text;
+    let line = overlay.querySelector('[data-offline-status]');
+    if (!line) {
+      line = document.createElement('div');
+      line.dataset.offlineStatus = '';
+      line.className = 'text-sm font-semibold text-slate-700 mb-4';
+      line.setAttribute('role', 'status');
+      overlay.querySelector('input').before(line);
+      if (window.lucide) window.lucide.createIcons();
+    }
+    return (message, label, run) => {
+      line.textContent = message;
+      if (!label) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'block w-full text-blue-700 underline font-semibold cursor-pointer mt-2';
+      button.textContent = label;
+      button.addEventListener('click', run);
+      line.append(button);
+    };
+  }
+
+  // True when a quiz saved on this PC has opened. Without internet nobody can sign in, so the student says who they are.
+  async function openSavedQuiz() {
+    let saved = [];
+    try {
+      if (!(await indexedDB.databases()).some((db) => db.name === 'levelup-offline')) return false;
+      offlineTools = await import(QUIZ_OFFLINE_MODULE);
+      saved = (await offlineTools.quizzesOnThisPc()).filter((record) => record.code === code.trim().toUpperCase());
+    } catch (err) { console.warn('Saved quizzes could not be read:', err); }
+    if (!saved.length) return false;
+    const student = await Promise.race([window.whenStudentReady(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+    let record;
+    if (student) record = saved.find((item) => item.admission === student.admission_number);
+    else {
+      const last = sessionStorage.getItem('levelup-offline-quiz'); // a reload of this tab goes on without asking
+      record = saved.find((item) => item.id === last) || await new Promise((resolve) => {
+        offlineCard('Who are you?', 'These students have this quiz on this PC.',
+          ...saved.map((item) => [`${item.name} (${item.admission})`, () => resolve(item)]),
+          ['I am another student', () => { window.location.href = signInLink; }]);
+      });
+    }
+    if (!record) return false;
+    if (student && !record.startedAt) { savedCopy = record; return false; } // get the newest questions first
+    await openOffline(record);
+    return true;
+  }
+
+  // Joining with internet: get the questions (without answers), save them and the page on this PC.
+  async function joinOfflineQuiz() {
+    const withInternet = (text) => {
+      overlayText(startOtpOverlay, text);
+      loaderArea.classList.add('hidden');
+      startOtpOverlay.classList.remove('hidden');
+    };
+    let data;
+    try {
+      data = await window.levelupAction('prepare', { quiz_id: quiz.id });
+    } catch (err) {
+      // The school's database (migration 020) or the sign-in server is older: work as before.
+      if (err.code !== 'INVALID_ACTION' && err.message !== 'Unknown quiz action.') throw err;
+      withInternet('Your school cannot start quizzes without internet yet. Keep the Wi-Fi on until you have entered the Start OTP. Then do not reload or close this page until your answers are uploaded.');
+      return;
+    }
+    if (data.submitted || data.closed) {
+      if (quiz.choice_set_count) await startChoicePaper();
+      else showAlreadySubmitted();
+      return;
+    }
+    if (data.online) {
+      withInternet('This quiz was started with internet, and your time is running. Keep the Wi-Fi on and enter the Start OTP to go on.');
+      return;
+    }
+    let record;
+    try {
+      offlineTools ||= await import(QUIZ_OFFLINE_MODULE);
+      record = await offlineTools.saveQuiz({
+        id: offlineTools.quizId(quiz.id, studentAdmission), code: quiz.access_code.toUpperCase(), admission: studentAdmission, name: studentName,
+        quiz: { ...quiz, duration_minutes: data.duration_minutes }, questions: data.questions, paper: data.paper || null,
+        start_salt: data.start_salt, start_hash: data.start_hash, clock: Date.parse(data.server_now) - Date.now(),
+      });
+    } catch (err) {
+      console.error('The quiz could not be saved on this PC:', err);
+      withInternet('This browser cannot save the quiz on this PC. Keep the Wi-Fi on until you have entered the Start OTP. Then do not reload or close this page until your answers are uploaded.');
+      return;
+    }
+    await openOffline(record, true);
+  }
+
+  async function openOffline(saved, isNew = false) {
+    savedCopy = null;
+    if (!await offlineTools.holdQuiz(saved.id)) {
+      offlineCard('This quiz is open in another tab', 'Go on in that tab, or close it and try again.', ['Try again', () => window.location.reload()]);
+      return;
+    }
+    const record = await offlineTools.getQuiz(saved.id);
+    if (!record) { window.location.reload(); return; } // handed in from the other tab meanwhile
+    try { sessionStorage.setItem('levelup-offline-quiz', record.id); } catch (e) {}
+    showSignedInStudent({ name: record.name, admission_number: record.admission });
+    quiz = record.quiz;
+    quizHeaderTitle.textContent = quiz.title;
+    quizCodeLabel.textContent = `Access Code: ${quiz.access_code}`;
+    questions = quiz.choice_set_count ? record.questions : orderQuestionsBySection(record.questions, Boolean(quiz.randomize_questions));
+    answers = { ...record.answers };
+    skippedQuestions = new Set(record.skipped);
+    excelModes = { ...record.modes };
+    questionAttachments = await offlineTools.filesOf(record.id);
+    totalDurationSeconds = quiz.duration_minutes * 60;
+    offline = { record, used: null, save: null, locked: Boolean(record.finishedAt) };
+    offline.save = offlineTools.workWriter(record.id, (ok) => {
+      const line = document.getElementById('offline-saved');
+      const text = ok ? '✓ Saved on this PC' : '⚠ Not saved yet. Trying again… Keep this page open and tell your teacher.';
+      if (line) line.textContent = text;
+      if (offline.locked && !ok) offlineCard('Quiz finished', text);
+    });
+    if (record.otherPc) showNotUsed();
+    else if (record.finishedAt) showLocked();
+    else if (record.startedAt) await runOffline();
+    else await showOfflineStart(isNew);
+  }
+
+  async function showOfflineStart(isNew) {
+    const status = overlayText(startOtpOverlay, `${studentName}: ${questions.length} questions, ${quiz.duration_minutes} minutes. Your teacher will give you the Start OTP. Your time starts when you enter it.`);
+    loaderArea.classList.add('hidden');
+    startOtpOverlay.classList.remove('hidden');
+    verifyStartOtpBtn.disabled = true;
+    status('Saving the quiz on this PC…');
+    try {
+      if (isNew || !await offlineTools.pageIsSaved()) await offlineTools.savePage();
+      status('✅ Ready for offline. You can switch off the Wi-Fi now.');
+    } catch (err) {
+      console.warn('Not ready for offline:', err);
+      status(`⚠ Not ready for offline. ${err.message} Keep the Wi-Fi on and try again, or tell your teacher.`, 'Try again', () => showOfflineStart(true));
+    } finally { verifyStartOtpBtn.disabled = false; }
+  }
+
+  async function startOfflineTime(otp) {
+    if (!await offlineTools.startOtpFits(offline.record, otp)) {
+      window.showToast('Invalid Start OTP. Check it with your teacher.', 'error');
+      return;
+    }
+    const begin = { startedAt: offlineTools.serverNow(offline.record), usedMs: 0 };
+    await offlineTools.saveWork(offline.record.id, begin); // no time runs that a reload would not know
+    Object.assign(offline.record, begin);
+    startOtpInput.value = '';
+    await runOffline();
+  }
+
+  const offlineSecondsLeft = () => Math.ceil((offlineTools.limitMs(offline.record) - offline.used()) / 1000);
+
+  async function runOffline() {
+    offline.used = offlineTools.stopwatch(offline.record);
+    timeLeftSeconds = offlineSecondsLeft();
+    startOtpOverlay.classList.add('hidden');
+    if (timeLeftSeconds <= 0) { // the time ended while the browser was closed
+      submitting = true;
+      await lockOffline();
+      return;
+    }
+    const place = offline.record.place;
+    if (place) { currentIdx = Math.min(place.index, questions.length - 1); currentRound = place.round; }
+    if (quiz.choice_set_count) {
+      document.getElementById('choice-assigned-paper').textContent = `Paper ${offline.record.paper} of ${quiz.choice_set_count}`;
+      document.getElementById('choice-attempt-controls').classList.remove('hidden');
+    }
+    const line = document.createElement('p');
+    line.id = 'offline-saved';
+    line.className = 'text-xs font-semibold text-slate-500 mb-4';
+    line.setAttribute('role', 'status');
+    questionTextDisplay.before(line);
+    loaderArea.classList.add('hidden');
+    quizArea.classList.remove('hidden');
+    startTimer();
+    renderCurrentQuestion();
+  }
+
+  const offlineWork = () => ({ answers: { ...answers }, skipped: [...skippedQuestions], modes: { ...excelModes },
+    place: { index: currentIdx, round: currentRound }, usedMs: offline.used() });
+  function keepOffline() {
+    if (offline.locked || !offline.used) return;
+    const line = document.getElementById('offline-saved');
+    if (line && !line.textContent.startsWith('⚠')) line.textContent = 'Saving…';
+    offline.save(offlineWork());
+  }
+  async function keepOfflineFiles() {
+    try { await offlineTools.saveFiles(offline.record.id, questionAttachments); }
+    catch (err) { window.showToast('The file could not be saved on this PC. Remove it, or use a smaller one.', 'error'); }
+  }
+  // replaces: the question whose old file goes away.
+  function fitsOffline(file, replaces) {
+    const others = Object.entries(questionAttachments).filter(([id]) => id !== replaces).flatMap(([, list]) => list);
+    if (others.reduce((sum, item) => sum + item.size, file.size) <= offlineTools.MAX_FILE_BYTES) return true;
+    window.showToast('All files of an offline quiz together can be 14 MB. Use a smaller file.', 'error');
+    return false;
+  }
+
+  // From here nothing changes the answers any more.
+  async function lockOffline() {
+    const work = offlineWork();
+    offline.locked = true;
+    const finish = { ...work, finishedAt: Math.round(offline.record.startedAt + work.usedMs) };
+    offlineCard('Quiz finished', 'Saving your answers on this PC… Do not close this page.');
+    await offline.save(finish);
+    offline.record = await offlineTools.getQuiz(offline.record.id);
+    showLocked();
+  }
+
+  const countedQuestions = () => questions.filter((q) => (quiz.choice_set_count ? shouldCountChoiceAnswer(q.id) : String(answers[q.id] || '').trim()));
+
+  function showLocked() {
+    const status = overlayText(submitOtpOverlay, `${studentName}, your answers are locked and saved on this PC: ${countedQuestions().length} of ${questions.length} questions answered. When the Wi-Fi is on again, enter the Submit OTP from your teacher. It is fine if that is later.`);
+    status('');
+    loaderArea.classList.add('hidden');
+    submitOtpOverlay.classList.remove('hidden');
+  }
+
+  function showNotUsed() {
+    offlineCard('These answers were not used', 'Other answers of yours were handed in before, from another PC. The answers on this PC are still here. Tell your teacher.',
+      ['See my submissions', () => { window.location.href = 'student-history.html'; }]);
+  }
+
+  async function handInOffline() {
+    const say = overlayText(submitOtpOverlay);
+    const { record } = offline;
+    say('Uploading… Keep this page open.');
+    const slow = setTimeout(() => say(`Still waiting for the internet… ${SAFE} You can also reload this page and try later.`), 15000);
+    try {
+      const signedIn = await window.levelupAction('profile');
+      if (String(signedIn.admission_number).trim() !== record.admission) {
+        say(`${signedIn.name} is signed in, but these answers belong to ${record.name}. ${SAFE}`, `Sign in as ${record.name}`, async () => {
+          try { await window.studentSignOut(); window.location.href = signInLink; } catch (err) { say(err.message); }
+        });
+        return;
+      }
+      const files = await offlineTools.sendFiles(record, await offlineTools.filesOf(record.id));
+      for (const [id, [file]] of Object.entries(files)) { // the workbook's address is known now
+        if (file && !file.dataUrl.startsWith('data:') && String(answers[id] || '').startsWith('[EXCEL_FILE]')) answers[id] = `[EXCEL_FILE] ${file.dataUrl} ${file.name}`;
+      }
+      const choice = Boolean(quiz.choice_set_count);
+      const saved = await window.levelupAction('submit', {
+        quiz_id: quiz.id,
+        otp: submitOtpInput.value.trim(),
+        answers: Object.fromEntries((choice ? countedQuestions() : questions).map((q) => [q.id, answers[q.id] || ''])),
+        ...(choice ? {} : { attachments: Object.fromEntries(Object.entries(files).filter(([, list]) => list.length)) }),
+        started_at: new Date(record.startedAt).toISOString(),
+        finished_at: new Date(record.finishedAt).toISOString(),
+      });
+      if (saved.same_answers === false) {
+        await offlineTools.markOtherPc(record.id);
+        showNotUsed();
+        return;
+      }
+      await offlineTools.forget(record.id).catch((err) => console.warn('The saved quiz could not be removed:', err));
+      say('✓ Uploaded.');
+      if (choice) window.location.replace(`student-history.html?quiz=${encodeURIComponent(quiz.id)}`);
+      else {
+        try { showResultPage(saved.result_id, saved.score, Object.fromEntries((saved.marks || []).map((mark) => [mark.id, mark]))); }
+        catch (err) { window.location.replace('student-history.html'); } // too long for this tab's storage; the result is saved
+      }
+    } catch (err) {
+      console.error('The answers were not uploaded:', err);
+      if (err.status === 401) say(`You need to sign in again. ${SAFE}`, `Sign in as ${record.name}`, () => { window.location.href = signInLink; });
+      else if (!err.status) say(`There is no internet yet. If the Wi-Fi is on, tell your teacher that it has no internet. ${SAFE} Then try again.`);
+      else if (err.status >= 500) say(`The school's server did not answer. ${SAFE} Try again in a minute.`);
+      else if (err.message === 'Invalid Submit OTP.') say('Invalid Submit OTP. Check it with your teacher.');
+      else if (err.message === 'This quiz is closed.') say(`This quiz is closed. Ask your teacher to reopen it. ${SAFE}`);
+      else say(`${err.message} ${SAFE}`);
+    } finally { clearTimeout(slow); }
+  }
+
   // Load Quiz Data
   async function loadQuizData() {
     try {
@@ -983,6 +1287,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
+      // An offline quiz that is saved on this PC opens without internet and without sign-in.
+      if (await openSavedQuiz()) return;
+
       // Regular and choice quizzes need a signed-in student; everything goes through the LevelUp action.
       const student = await window.whenStudentReady();
       if (!student) {
@@ -991,7 +1298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       showSignedInStudent(student);
       window.addEventListener('levelup-student-change', () => {
-        if (!window.getStudentSession() && !submitting) {
+        if (!window.getStudentSession() && !submitting && !offline) {
           window.showToast('You signed out in another app. Sign in again to continue; your answers are kept on this device.', 'error');
         }
       });
@@ -1014,6 +1321,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         throw err;
       }
+      if (savedCopy && quizData.submitted) await offlineTools.forget(savedCopy.id).catch(() => {}); // handed in from another PC
       // The server sends no answers and no OTP values; it checks OTPs itself.
       quiz = {
         id: quizData.quiz_id,
@@ -1032,8 +1340,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (quiz.choice_set_count) {
         if (quiz.offline_mode) {
-          loaderArea.classList.add('hidden');
-          startOtpOverlay.classList.remove('hidden');
+          await joinOfflineQuiz();
         } else {
           await startChoicePaper();
         }
@@ -1048,13 +1355,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       loadAttachmentsFromSession();
       loadLocalAnswers();
       if (quiz.offline_mode) {
-        loaderArea.classList.add('hidden');
-        startOtpOverlay.classList.remove('hidden');
+        await joinOfflineQuiz();
       } else {
         await startRegularQuiz();
       }
     } catch (err) {
       console.error('Error loading quiz:', err);
+      if (savedCopy && err.code !== 'QUIZ_RULE') {
+        try { await openOffline(savedCopy); return; } catch (e) { console.error('Error opening the saved quiz:', e); }
+      }
       if (loaderArea) {
         loaderArea.innerHTML = `
           <div class="bg-white border border-slate-200 shadow-md rounded-2xl p-8 max-w-md w-full text-center">
@@ -1075,6 +1384,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (verifyStartOtpBtn) {
     verifyStartOtpBtn.addEventListener('click', async () => {
+      if (offline) {
+        verifyStartOtpBtn.disabled = true;
+        try { await startOfflineTime(startOtpInput.value); }
+        catch (err) { window.showToast(escapeHtml(err.message), 'error'); }
+        finally { verifyStartOtpBtn.disabled = false; }
+        return;
+      }
       if (quiz.choice_set_count) {
         verifyStartOtpBtn.disabled = true;
         try { await startChoicePaper(startOtpInput.value.trim()); }
@@ -1094,6 +1410,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       // The server checks the Submit OTP.
       verifySubmitOtpBtn.disabled = true;
       verifySubmitOtpBtn.textContent = 'Uploading...';
+      if (offline) {
+        await handInOffline();
+        verifySubmitOtpBtn.textContent = 'Verify & Upload';
+        verifySubmitOtpBtn.disabled = false;
+        return;
+      }
       await performUpload();
     });
   }
@@ -1111,14 +1433,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   function startTimer() {
     updateTimerDisplay();
     timerInterval = setInterval(() => {
-      timeLeftSeconds = choiceDeadline !== undefined
+      if (offline) timeLeftSeconds = offlineSecondsLeft();
+      else timeLeftSeconds = choiceDeadline !== undefined
         ? Math.max(0, Math.ceil((choiceDeadline - performance.now()) / 1000))
         : timeLeftSeconds - 1;
       updateTimerDisplay();
+      if (offline && timeLeftSeconds % 10 === 0) keepOffline(); // the time used, in case somebody sets the PC's clock back
 
       if (timeLeftSeconds <= 0) {
         clearInterval(timerInterval);
-        window.showToast("Time's up! Submitting your answers...", 'info');
+        window.showToast(offline ? "Time's up! Your answers are locked." : "Time's up! Submitting your answers...", 'info');
         triggerSubmission();
       }
     }, 1000);
@@ -1598,7 +1922,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       `;
     }
 
-    optionsContainer.innerHTML = optionsHtml;
+    if (offline) optionsContainer.replaceChildren(offlineTools.withoutFrames(optionsHtml, qType, q.id));
+    else optionsContainer.innerHTML = optionsHtml;
 
     if (qType === 'CODE' || qType === 'HTML') {
       const frame = document.getElementById('quiz-code-editor');
@@ -1628,7 +1953,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const frame = document.getElementById('block-coding-frame');
       const copyButton = document.getElementById('copy-block-recipe');
       const status = document.getElementById('block-recipe-status');
-      copyButton.addEventListener('click', () => {
+      copyButton?.addEventListener('click', () => {
         const requestId = ++blockRecipeRequestId;
         copyButton.disabled = true;
         status.textContent = 'Reading your blocks…';
@@ -1671,6 +1996,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const value = parts.some(Boolean) ? parts.join(', ') : '';
         if (quiz.choice_set_count) saveAnswerWithTimestamp(q.id, value);
         else answers[q.id] = parts.join(', ');
+        if (offline) keepOffline();
       };
       inlineInputs.forEach((inp) => {
         inp.addEventListener('input', updateInlineAnswers);
@@ -1681,6 +2007,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         textInput.addEventListener('input', () => {
           if (quiz.choice_set_count) saveAnswerWithTimestamp(q.id, textInput.value.trim());
           else answers[q.id] = textInput.value.trim();
+          if (offline) keepOffline();
         });
       }
 
@@ -1702,6 +2029,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 window.showToast(`File "${file.name}" exceeds maximum allowed size of 5MB.`, 'error');
                 continue;
               }
+              if (offline && !fitsOffline(file)) continue;
 
               try {
                 const dataUrl = await new Promise((resolve, reject) => {
@@ -1715,7 +2043,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 let uploadedToStorage = false;
 
-                if (window.supabaseClient) {
+                if (window.supabaseClient && !offline) {
                   try {
                     const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
                     const uniqueSuffix = Math.random().toString(36).substring(2, 7);
@@ -1744,7 +2072,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
 
                 // If client upload failed (e.g., due to POLICIES: 0), try server backend upload API
-                if (!uploadedToStorage) {
+                if (!uploadedToStorage && !offline) {
                   try {
                     const apiRes = await fetch('/api/upload-attachment', {
                       method: 'POST',
@@ -1784,7 +2112,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               }
             }
 
-            saveAttachmentsToSession();
+            await saveAttachmentsToSession();
             renderAttachmentsPreview(q.id);
             fileInput.value = '';
           });
@@ -1825,8 +2153,9 @@ document.addEventListener('DOMContentLoaded', async () => {
               window.showToast('File size exceeds maximum allowed 10MB limit.', 'error');
               return;
             }
+            if (offline && !fitsOffline(file, q.id)) return;
 
-            window.showToast('Uploading Excel workbook...', 'info');
+            if (!offline) window.showToast('Uploading Excel workbook...', 'info');
 
             try {
               const dataUrl = await new Promise((resolve, reject) => {
@@ -1838,7 +2167,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
               let publicUrl = '';
 
-              if (window.supabaseClient) {
+              if (window.supabaseClient && !offline) {
                 try {
                   const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
                   const storagePath = `quiz_${quiz ? quiz.id : 'general'}/${studentName}_${Date.now()}_${cleanName}`;
@@ -1857,7 +2186,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 } catch (sErr) {}
               }
 
-              if (!publicUrl) {
+              if (!publicUrl && !offline) {
                 const apiRes = await fetch('/api/upload-attachment', {
                   method: 'POST',
                   headers: {
@@ -1887,16 +2216,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 size: file.size,
                 dataUrl: publicUrl
               }];
-              saveAttachmentsToSession();
+              await saveAttachmentsToSession();
 
-              const answerPayload = `[EXCEL_FILE] ${publicUrl} ${file.name}`;
+              // Offline: the address comes when the answers are handed in. The file itself is with the attachments.
+              const answerPayload = `[EXCEL_FILE] ${offline ? '' : publicUrl} ${file.name}`;
               saveAnswerWithTimestamp(q.id, answerPayload, 'upload');
 
               const statusEl = document.getElementById(`excel-file-status-${q.id}`);
               const nameEl = document.getElementById(`excel-filename-${q.id}`);
               if (nameEl) nameEl.textContent = file.name;
               if (statusEl) statusEl.classList.remove('hidden');
-              window.showToast('Excel workbook uploaded successfully!', 'success');
+              window.showToast(offline ? 'The workbook is saved on this PC.' : 'Excel workbook uploaded successfully!', 'success');
             } catch (err) {
               console.error('Error uploading Excel file:', err);
               window.showToast('Failed to upload Excel file.', 'error');
@@ -1950,6 +2280,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     window.lucide.createIcons();
+    if (offline) keepOffline();
   }
 
   // Helper to save current answer (for MCQ, FIB, Short Answer, HTML, EXCEL)
@@ -2211,6 +2542,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         renderCurrentQuestion();
       } else if (isLastQuestionOfLastRound) {
         // Submit Quiz
+        if (offline && !confirm('Finish the quiz? You cannot change your answers after this.')) return;
         triggerSubmission();
       }
     }
@@ -2364,6 +2696,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     saveCurrentAnswer();
 
     if (timerInterval) clearInterval(timerInterval);
+    if (offline) { await lockOffline(); return; }
 
     nextBtnText.textContent = 'Submitting...';
     nextBtn.disabled = true;
@@ -2389,6 +2722,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       await performUpload();
     }
+  }
+
+  function showResultPage(resultId, finalScore, marksById) {
+    // Build detailed question review snapshot for student review
+    const quizReviewData = questions.map((q, idx) => {
+      const studentAns = answers[q.id] || '';
+      const mark = marksById[q.id] || {};
+      const isCorrect = Boolean(mark.is_correct);
+      return {
+        question_number: idx + 1,
+        id: q.id,
+        question_text: q.question_text,
+        type: resolveQuestionType(q),
+        option_a: q.option_a || null,
+        option_b: q.option_b || null,
+        option_c: q.option_c || null,
+        option_d: q.option_d || null,
+        options: resolveQuestionType(q) === 'MCQ' ? getOptionReviewData(q) : null,
+        correct_option: mark.correct_option || '',
+        student_answer: studentAns,
+        is_correct: isCorrect,
+        syllabus_tag: q.syllabus_tag || ''
+      };
+    });
+
+    // For the result page of this tab only (sessionStorage; nothing about the student is kept after the tab closes).
+    sessionStorage.setItem('lastResultId', resultId);
+    sessionStorage.setItem('lastScore', String(finalScore));
+    sessionStorage.setItem('lastTotal', questions.length.toString());
+    sessionStorage.setItem('lastTitle', quiz.title);
+    sessionStorage.setItem('lastQuizReview', JSON.stringify(quizReviewData));
+    ['lastResultId', 'lastScore', 'lastTotal', 'lastTitle', 'lastQuizReview'].forEach(key => {
+      try { localStorage.removeItem(key); } catch (e) {}
+    });
+
+    // Redirect to results
+    setTimeout(() => {
+      window.location.href = `result.html?code=${encodeURIComponent(quiz.access_code)}`;
+    }, 500);
   }
 
   async function performUpload() {
@@ -2433,42 +2805,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         saveLocalResponseSnapshot(resultId, responseSnapshot);
       }
 
-      // Build detailed question review snapshot for student review
-      const quizReviewData = questions.map((q, idx) => {
-        const studentAns = answers[q.id] || '';
-        const mark = marksById[q.id] || {};
-        const isCorrect = Boolean(mark.is_correct);
-        return {
-          question_number: idx + 1,
-          id: q.id,
-          question_text: q.question_text,
-          type: resolveQuestionType(q),
-          option_a: q.option_a || null,
-          option_b: q.option_b || null,
-          option_c: q.option_c || null,
-          option_d: q.option_d || null,
-          options: resolveQuestionType(q) === 'MCQ' ? getOptionReviewData(q) : null,
-          correct_option: mark.correct_option || '',
-          student_answer: studentAns,
-          is_correct: isCorrect,
-          syllabus_tag: q.syllabus_tag || ''
-        };
-      });
-
-      // For the result page of this tab only (sessionStorage; nothing about the student is kept after the tab closes).
-      sessionStorage.setItem('lastResultId', resultId);
-      sessionStorage.setItem('lastScore', String(finalScore));
-      sessionStorage.setItem('lastTotal', questions.length.toString());
-      sessionStorage.setItem('lastTitle', quiz.title);
-      sessionStorage.setItem('lastQuizReview', JSON.stringify(quizReviewData));
-      ['lastResultId', 'lastScore', 'lastTotal', 'lastTitle', 'lastQuizReview'].forEach(key => {
-        try { localStorage.removeItem(key); } catch (e) {}
-      });
-
-      // Redirect to results
-      setTimeout(() => {
-        window.location.href = `result.html?code=${encodeURIComponent(quiz.access_code)}`;
-      }, 500);
+      showResultPage(resultId, finalScore, marksById);
     } catch (err) {
       console.error('Error submitting quiz results:', err);
       window.showToast(err.message || 'Failed to submit quiz results', 'error');

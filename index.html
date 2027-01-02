@@ -155,6 +155,10 @@
         </form>
       </div>
     </div>
+    <section id="saved-quizzes" hidden class="mt-6 w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4">
+      <h2 class="font-bold text-slate-900">Offline quizzes on this PC</h2>
+      <div data-saved-list class="mt-2 text-sm text-slate-700"></div>
+    </section>
     <section id="lobby-bonuses" hidden class="mt-6 w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-4">
       <h2 class="font-bold text-slate-900">Likes, dislikes, and bonus points</h2>
       <div id="lobby-bonus-list" class="mt-2 text-sm text-slate-700" aria-live="polite"></div>
@@ -172,6 +176,13 @@
   <!-- Page Logic -->
   <script>
     document.addEventListener('DOMContentLoaded', () => {
+      // Only a PC where somebody joined an offline quiz has this database.
+      (async () => {
+        if (!(await indexedDB.databases()).some((db) => db.name === 'levelup-offline')) return;
+        const offline = await import('./js/quiz-offline.js');
+        await offline.showSavedQuizzes(document.getElementById('saved-quizzes'));
+      })().catch((err) => console.warn('Saved quizzes could not be shown:', err));
+
       const joinForm = document.getElementById('join-quiz-form');
       const submitBtn = document.getElementById('submit-btn');
       const btnText = document.getElementById('btn-text');
