@@ -345,7 +345,7 @@ const parts = {
   // What an ordinary quiz does: every request and every screen. Runs with the pages before and after, and is compared.
   async normal(dir) {
     const s = await servers({ pages: process.env.PAGES || ROOT }); const b = await chrome(dir); const out = { screens: [], outside: [] };
-    const see = async (name) => { await sleep(150); out.screens.push([name, await b.page.evaluate(() => [...document.querySelectorAll('body *')].filter((x) => x.checkVisibility() && ![...x.children].length && !['SCRIPT', 'svg', 'path'].includes(x.tagName))
+    const see = async (name) => { await sleep(500); /* the page fills the table box after 300 ms */ out.screens.push([name, await b.page.evaluate(() => [...document.querySelectorAll('body *')].filter((x) => x.checkVisibility() && ![...x.children].length && !['SCRIPT', 'svg', 'path'].includes(x.tagName))
       .map((x) => `${x.tagName}#${x.id}.${x.getAttribute('class') || ''}|${x.value ?? ''}|${x.textContent.trim()}`.replace(/\d\d:\d\d/g, 'TIME').replace(/\d+\/\d+\/\d+, [\d:]+ [AP]M/g, 'TIME')))]); };
     // The database draws the paper: both runs get the same one, so that the screens can be compared.
     await s.db.exec(`create function public.test_paper() returns trigger language plpgsql as $$ begin new.paper := 0; return new; end $$;
